@@ -101,28 +101,24 @@ fn test_fl_compute_depth() [
     ret 0;
 ]
 
-fn test_fl_row_mask() [
-    m0 = fl_make_row_mask(0, 0);
-    if (m0 != 1) [
+fn test_fl_row_mask!(out_tape, idx_ptr) [
+    idx_ptr@[0] = 0;
+    fl_emit_cord_raw!(out_tape, idx_ptr, 0, 0, 0, 4095, 4294967295);
+    if (out_tape@[3] != 0) [
         ret 1;
     ]
-    m5 = fl_make_row_mask(5, 5);
-    sh5 = 1 << 5;
-    if (m5 != sh5) [
+    fl_emit_cord_raw!(out_tape, idx_ptr, 0, 20480, 0, 24575, 4294967295);
+    if (out_tape@[7] != ((5 << 32) | 5)) [
         ret 2;
     ]
-    m_span = fl_make_row_mask(2, 4);
-    if (m_span != 28) [
+    fl_emit_cord_raw!(out_tape, idx_ptr, 0, 8192, 0, 16384, 4294967295);
+    if (out_tape@[11] != ((2 << 32) | 4)) [
         ret 3;
     ]
-    all_ones = 0 - 1;
-    m_full = fl_make_row_mask(0, 63);
-    if (m_full != all_ones) [
+    // Native 4K range > row 63 (ty = 65..134)
+    fl_emit_cord_raw!(out_tape, idx_ptr, 0, 266240, 0, 548864, 4294967295);
+    if (out_tape@[15] != ((65 << 32) | 134)) [
         ret 4;
-    ]
-    m_oob = fl_make_row_mask(64, 70);
-    if (m_oob != 0) [
-        ret 5;
     ]
     ret 0;
 ]
@@ -278,8 +274,8 @@ fn test_fl_flatten_cord_packing!(tape, idx_ptr) [
         ret 5;
     ]
 
-    // Rows 2..4 -> bitmask = 28
-    if (w3 != 28) [
+    // Rows 2..4 -> (2 << 32) | 4
+    if (w3 != ((2 << 32) | 4)) [
         ret 6;
     ]
     ret 0;
@@ -364,7 +360,7 @@ fn main!() [
         sys_exit!(103);
     ]
 
-    r4 = test_fl_row_mask();
+    r4 = test_fl_row_mask!(out_tape, idx_ptr);
     if (r4 != 0) [
         sys_exit!(104);
     ]

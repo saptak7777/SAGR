@@ -297,7 +297,12 @@ fn main!() [
 
     // Render micro-tiles
     loop (ty:256 = 0 .. tiles_y) [
+        y_top = ty << 4;
+        y_rem = canvas_h - y_top;
+        row_cnt = lm_min(TILE_DIM, y_rem);
+        row_fb = fb_ptr + (y_top * stride);
         loop (tx:256 = 0 .. tiles_x) [
+            tile_fb = row_fb + (tx << 6);
             tile_k = ty * tiles_x;
             tile_k = tile_k + tx;
 
@@ -316,7 +321,7 @@ fn main!() [
             stile_composite_tile!(tile_scratch, stile_ptr, tile_k);
 
             // 3. Beam flush directly to framebuffer
-            slsp_beam_flush_tile!(fb_ptr, tx, ty, stride, tile_scratch~);
+            slsp_beam_flush_tile!(tile_fb, stride, row_cnt, tile_scratch~);
         ]
     ]
 

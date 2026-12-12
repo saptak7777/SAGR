@@ -137,20 +137,20 @@ fn test_surface_desc!(arena) [
 
 fn test_single_stamp!(mask_ptr) [
     slsp_clear_dirty!(mask_ptr);
-    bo_stamp_tile!(mask_ptr, 0, 0);
+    bo_stamp_tile!(mask_ptr, 0, 0, 120, 68);
     if (mask_ptr@[0] != 1) [
         ret 1;
     ]
-    bo_stamp_tile!(mask_ptr, 63, 0);
+    bo_stamp_tile!(mask_ptr, 63, 0, 120, 68);
     w0_hi = (mask_ptr@[0] >> 63) & 1;
     if (w0_hi != 1) [
         ret 2;
     ]
-    bo_stamp_tile!(mask_ptr, 64, 0);
+    bo_stamp_tile!(mask_ptr, 64, 0, 120, 68);
     if (mask_ptr@[1] != 1) [
         ret 3;
     ]
-    bo_stamp_tile!(mask_ptr, 119, 67);
+    bo_stamp_tile!(mask_ptr, 119, 67, 120, 68);
     w127_val = (mask_ptr@[127] >> 31) & 1;
     if (w127_val != 1) [
         ret 4;
@@ -160,11 +160,11 @@ fn test_single_stamp!(mask_ptr) [
 
 fn test_oob_stamp!(mask_ptr) [
     slsp_clear_dirty!(mask_ptr);
-    bo_stamp_tile!(mask_ptr, -1, 0);
-    bo_stamp_tile!(mask_ptr, 120, 0);
-    bo_stamp_tile!(mask_ptr, 0, -1);
-    bo_stamp_tile!(mask_ptr, 0, 68);
-    bo_stamp_tile!(mask_ptr, 999, 999);
+    bo_stamp_tile!(mask_ptr, -1, 0, 120, 68);
+    bo_stamp_tile!(mask_ptr, 120, 0, 120, 68);
+    bo_stamp_tile!(mask_ptr, 0, -1, 120, 68);
+    bo_stamp_tile!(mask_ptr, 0, 68, 120, 68);
+    bo_stamp_tile!(mask_ptr, 999, 999, 120, 68);
     non_zero_count = 0;
     loop (chk:128 = 0 .. 128) [
         if (mask_ptr@[chk] != 0) [
@@ -183,7 +183,7 @@ fn test_box_stamp!(mask_ptr) [
     by0 = 100 << 8;
     bx1 = 105 << 8;
     by1 = 105 << 8;
-    slsp_stamp_box!(mask_ptr, bx0, by0, bx1, by1);
+    slsp_stamp_box!(mask_ptr, bx0, by0, bx1, by1, 120, 68);
     single_tile_hits = 0;
     loop (k1:128 = 0 .. 128) [
         w = mask_ptr@[k1];
@@ -205,7 +205,7 @@ fn test_box_stamp!(mask_ptr) [
     my0 = 0;
     mx1 = 31 << 8;
     my1 = 31 << 8;
-    slsp_stamp_box!(mask_ptr, mx0, my0, mx1, my1);
+    slsp_stamp_box!(mask_ptr, mx0, my0, mx1, my1, 120, 68);
     multi_hits = 0;
     loop (k2:128 = 0 .. 128) [
         mw = mask_ptr@[k2];
@@ -227,7 +227,7 @@ fn test_box_stamp!(mask_ptr) [
     cy0 = -50 << 8;
     cx1 = 15 << 8;
     cy1 = 15 << 8;
-    slsp_stamp_box!(mask_ptr, cx0, cy0, cx1, cy1);
+    slsp_stamp_box!(mask_ptr, cx0, cy0, cx1, cy1, 120, 68);
     clamped_hits = 0;
     loop (k3:128 = 0 .. 128) [
         cw = mask_ptr@[k3];
@@ -248,9 +248,9 @@ fn test_box_stamp!(mask_ptr) [
 
 fn test_heddle_scanner!(mask_ptr) [
     slsp_clear_dirty!(mask_ptr);
-    bo_stamp_tile!(mask_ptr, 10, 5);
-    bo_stamp_tile!(mask_ptr, 55, 20);
-    bo_stamp_tile!(mask_ptr, 115, 65);
+    bo_stamp_tile!(mask_ptr, 10, 5, 120, 68);
+    bo_stamp_tile!(mask_ptr, 55, 20, 120, 68);
+    bo_stamp_tile!(mask_ptr, 115, 65, 120, 68);
     scanned_count = 0;
     t1_ok = 0;
     t2_ok = 0;
@@ -305,8 +305,8 @@ fn test_beam_flush!(fb_ptr, tile_buf) [
             tile_buf@[idx] = pattern;
         ]
     ]
-    slsp_beam_flush_tile!(fb_ptr, target_tx, target_ty, 7680, tile_buf~);
     dest_base = fb_ptr + (target_ty * 16 * 7680) + (target_tx * 64);
+    slsp_beam_flush_tile!(dest_base, 7680, TILE_DIM, tile_buf~);
     mismatch = 0;
     loop (chk_r:16 = 0 .. 16) [
         row_addr = dest_base + (chk_r * 7680);
@@ -341,7 +341,7 @@ fn test_beam_flush_isolation!(fb_ptr, tile_buf) [
     loop (i:128 = 0 .. 128) [
         tile_buf@[i] = 123456789;
     ]
-    slsp_beam_flush_tile!(fb_ptr, iso_tx, iso_ty, iso_stride, tile_buf~);
+    slsp_beam_flush_tile!(dest_base, iso_stride, TILE_DIM, tile_buf~);
 
     if (row_above@[0] != 0) [
         ret 1;
@@ -359,8 +359,8 @@ fn test_beam_flush_isolation!(fb_ptr, tile_buf) [
 ]
 
 fn test_idle_audit!(mask_ptr) [
-    bo_stamp_tile!(mask_ptr, 1, 1);
-    bo_stamp_tile!(mask_ptr, 2, 2);
+    bo_stamp_tile!(mask_ptr, 1, 1, 120, 68);
+    bo_stamp_tile!(mask_ptr, 2, 2, 120, 68);
     slsp_clear_dirty!(mask_ptr);
     dirty_count = 0;
     loop (chk:128 = 0 .. 128) [

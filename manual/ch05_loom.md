@@ -32,56 +32,23 @@ For each row, the line segment between $(x_a, y_a)$ and $(x_b, y_b)$ forms a tra
 
 ## 2. Stroke 2: The Weft Shuttle (`lm_weft_row!`)
 
-Once all cords have plucked the warp threads, the **Weft Shuttle** integrates the area fluxes horizontally across each row using a **4-Cycle Hillis-Steele Parallel Prefix Sum**:
+Once all cords have plucked the warp threads, the **Weft Shuttle** integrates the area fluxes horizontally across each row using a **sequential running accumulator**:
 
 ```sinc
 fn lm_weft_row!(warp_scratch, row) [
     base = row * 16;
-    // Step 1: Shift +1 (col = 15 down to 1)
-    loop (k1:15 = 0 .. 15) [
-        col1 = 15 - k1;
-        prev1 = col1 - 1;
-        i_curr1 = base + col1;
-        i_prev1 = base + prev1;
-        c1 = warp_scratch@[i_curr1];
-        p1 = warp_scratch@[i_prev1];
-        warp_scratch@[i_curr1] = c1 + p1;
-    ]
-    // Step 2: Shift +2 (col = 15 down to 2)
-    loop (k2:14 = 0 .. 14) [
-        col2 = 15 - k2;
-        prev2 = col2 - 2;
-        i_curr2 = base + col2;
-        i_prev2 = base + prev2;
-        c2 = warp_scratch@[i_curr2];
-        p2 = warp_scratch@[i_prev2];
-        warp_scratch@[i_curr2] = c2 + p2;
-    ]
-    // Step 3: Shift +4 (col = 15 down to 4)
-    loop (k3:12 = 0 .. 12) [
-        col3 = 15 - k3;
-        prev3 = col3 - 4;
-        i_curr3 = base + col3;
-        i_prev3 = base + prev3;
-        c3 = warp_scratch@[i_curr3];
-        p3 = warp_scratch@[i_prev3];
-        warp_scratch@[i_curr3] = c3 + p3;
-    ]
-    // Step 4: Shift +8 (col = 15 down to 8)
-    loop (k4:8 = 0 .. 8) [
-        col4 = 15 - k4;
-        prev4 = col4 - 8;
-        i_curr4 = base + col4;
-        i_prev4 = base + prev4;
-        c4 = warp_scratch@[i_curr4];
-        p4 = warp_scratch@[i_prev4];
-        warp_scratch@[i_curr4] = c4 + p4;
+    acc = 0;
+    loop (c:TILE_DIM = 0 .. TILE_DIM) [
+        idx = base + c;
+        val = warp_scratch@[idx];
+        acc = acc + val;
+        warp_scratch@[idx] = acc;
     ]
     ret 0;
 ]
 ```
 
-* **Speed**: Exactly $1 + 2 + 4 + 8 = 15$ additions per row. In AVX-512, this executes in **4 vector clock cycles** using horizontal shuffle and add (`vpaddd`).
+* **Speed**: Executes `16` sequential additions and **`32` L1 memory ops per row** (`16` loads + `16` stores vs. `147` L1 memory ops in the old 4-pass Hillis-Steele loop — **`~4.6×` fewer L1 operations**) with 100% linear forward L1 access.
 * **Zero Sorting**: The weft shuttle fills polygon interiors and produces anti-aliased edge values simultaneously.
 
 ---

@@ -14,10 +14,10 @@ fn stape_get_cords_ptr(stape_ptr) [
     ret cords_ptr;
 ]
 
-fn stape_reap!(stape_ptr, shutter_mask) [
+fn stape_reap!(stape_ptr, shutter_mask, tw_cnt, th_cnt) [
     cords_ptr = stape_get_cords_ptr(stape_ptr);
     cord_count = stape_get_cord_count(stape_ptr);
-    reaped = hd_reap_shutter!(cords_ptr, cord_count, shutter_mask);
+    reaped = hd_reap_shutter!(cords_ptr, cord_count, shutter_mask, tw_cnt, th_cnt);
     ret reaped;
 ]
 

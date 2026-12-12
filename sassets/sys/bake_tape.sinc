@@ -26,17 +26,25 @@ fn bake_emit_cord!(cords_buf, cord_idx_ptr, x0_q8, y0_q8, x1_q8, y1_q8, span_x0_
     ty_lo = ty1 + del_y;
     ty_hi = ty0 - del_y;
 
+    if (tx_hi < 0) [
+        ret 0;
+    ]
+    if (ty_hi < 0) [
+        ret 0;
+    ]
     if (tx_lo < 0) [
         tx_lo = 0;
     ]
-    if (tx_hi > 119) [
-        tx_hi = 119;
+    if (tx_hi > 240) [
+        tx_hi = 240;
     ]
     if (ty_lo < 0) [
         ty_lo = 0;
     ]
 
-    row_mask = fl_make_row_mask(ty_lo, ty_hi);
+    row_sh = ty_lo << 32;
+    row_lo = ty_hi & 4294967295;
+    row_mask = row_sh | row_lo;
 
     tx_lo_c = tx_lo & 255;
     sh_txlo = tx_lo_c << 40;

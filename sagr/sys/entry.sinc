@@ -32,29 +32,24 @@ fn sagr_core!(tape_buf, tape_bytes, surf_ptr, arena) [
     surf_w = w0_surf & 4294967295;
     surf_h = w0_surf >> 32;
     tw_cnt = surf_w >> 4;
-    th_cnt = surf_h >> 4;
+    th_cnt = (surf_h + 15) >> 4;
     min_t = lm_min(tw_cnt, th_cnt);
     if (min_t == 0) [
         ret 2;
     ]
-    max_tx = tw_cnt - 1;
-    if (th_cnt > 64) [
-        th_cnt = 64;
-    ]
     w1_surf = surf_ptr.SLSP_WORD_STRIDE_FMT;
     stride = w1_surf & 4294967295;
 
-    cov_scratch = arena_alloc_words!(arena, LOOM_COV_SCRATCH_WORDS);
-    warp_scratch = arena_alloc_words!(arena, LOOM_WARP_SCRATCH_WORDS);
-    tile_words = arena_alloc_words!(arena, TILE_WORDS);
-    src_tile = arena_alloc_words!(arena, TILE_WORDS);
-    backdrop_buf = arena_alloc_words!(arena, TILE_DIM);
-    if (backdrop_buf == 0) [
+    cov_scratch = arena_alloc_words!(arena, SAGR_SCRATCH_WORDS);
+    if (cov_scratch == 0) [
         ret 3;
     ]
+    warp_scratch = cov_scratch + 2048;
+    tile_words = cov_scratch + 4224;
+    src_tile = cov_scratch + 5248;
+    backdrop_buf = cov_scratch + 6272;
 
-    hd_reap_shutter!(cords_ptr, cord_cnt, mask_ptr);
-    slsp_clear_dirty!(mask_ptr);
+    hd_reap_shutter!(cords_ptr, cord_cnt, cov_scratch, tw_cnt, th_cnt);
 
     c_idx = 0;
     loop (grp_step:10000 = 0 .. cord_cnt) [
@@ -68,11 +63,13 @@ fn sagr_core!(tape_buf, tape_bytes, surf_ptr, arena) [
             if (cop != 0) [
                 rgba = cw0 & 4294967295;
                 fg_a = rgba >> 24;
+                is_opaque = fg_a == 255;
                 grp_start = c_idx;
                 grp_cnt = 0;
                 tx_min = tw_cnt;
                 tx_max = 0;
-                row_mask = 0;
+                ty_min = th_cnt;
+                ty_max = 0;
                 scanning = 1;
                 rem = cord_cnt - grp_start;
                 loop (scan_off:10000 = 0 .. rem) [
@@ -97,43 +94,44 @@ fn sagr_core!(tape_buf, tape_bytes, surf_ptr, arena) [
                             tx_max = lm_max(tx_max, tx_hi);
                             sw3_off = s_off + 3;
                             sw3 = cords_ptr@[sw3_off];
-                            row_mask = row_mask | sw3;
+                            sty_lo = sw3 >> 32;
+                            sty_hi = sw3 & 4294967295;
+                            ty_min = lm_min(ty_min, sty_lo);
+                            ty_max = lm_max(ty_max, sty_hi);
                             grp_cnt = grp_cnt + 1;
                         ]
                     ]
                 ]
-                has_span = row_mask != 0;
-                if (tx_min > max_tx) [
-                    has_span = 0;
-                ]
-                if (has_span == 1) [
-                    tx_max = lm_min(tx_max, max_tx);
+                if (tx_min < tw_cnt) [
+                    tx_max = tx_max + 1;
+                    tx_end = lm_min(tx_max, tw_cnt);
+                    ty_max = ty_max + 1;
+                    ty_end = lm_min(ty_max, th_cnt);
                     grp_byte_off = grp_start << 5;
                     grp_ptr = cords_ptr + grp_byte_off;
-                    tx_end = tx_max + 1;
-                    loop (ty:64 = 0 .. th_cnt) [
-                        r_shift = row_mask >> ty;
-                        r_bit = r_shift & 1;
-                        if (r_bit == 1) [
-                            hd_backdrop_init!(backdrop_buf);
-                            loop (tx:SLSP_TILES_X = tx_min .. tx_end) [
-                                wv = lm_weave_tile_backdrop!(grp_ptr, grp_cnt, tx, ty, 0, backdrop_buf, backdrop_buf, warp_scratch, cov_scratch);
-                                cov_or = wv & 4294967295;
-                                if (cov_or != 0) [
-                                    all_full = wv >> 32;
-                                    is_opaque = fg_a == 255;
-                                    is_solid = all_full & is_opaque;
-                                    if (is_solid == 1) [
-                                        hd_broadcast_solid!(tile_words, rgba);
-                                    ]
-                                    if (is_solid == 0) [
-                                        slsp_read_tile!(fb_ptr, tx, ty, stride, tile_words);
-                                        lm_shade_tile_rgba!(cov_scratch, rgba, 0, src_tile);
-                                        hd_composite_source_over!(tile_words, src_tile);
-                                    ]
-                                    slsp_beam_flush_tile!(fb_ptr, tx, ty, stride, tile_words~);
-                                    bo_stamp_tile!(mask_ptr, tx, ty);
+                    loop (ty:SLSP_TILES_Y = ty_min .. ty_end) [
+                        y_top = ty << 4;
+                        y_rem = surf_h - y_top;
+                        row_cnt = lm_min(TILE_DIM, y_rem);
+                        row_fb = fb_ptr + (y_top * stride);
+                        hd_backdrop_init!(backdrop_buf);
+                        loop (tx:SLSP_TILES_X = tx_min .. tx_end) [
+                            wv = lm_weave_tile_backdrop!(grp_ptr, grp_cnt, tx, ty, 0, backdrop_buf, backdrop_buf, warp_scratch, cov_scratch);
+                            cov_or = wv & 4294967295;
+                            if (cov_or != 0) [
+                                tile_fb = row_fb + (tx << 6);
+                                all_full = wv >> 32;
+                                is_solid = all_full & is_opaque;
+                                if (is_solid == 1) [
+                                    hd_broadcast_solid!(tile_words, rgba);
                                 ]
+                                if (is_solid == 0) [
+                                    slsp_read_tile!(tile_fb, stride, row_cnt, tile_words);
+                                    lm_shade_tile_rgba!(cov_scratch, rgba, 0, src_tile);
+                                    hd_composite_source_over!(tile_words, src_tile);
+                                ]
+                                slsp_beam_flush_tile!(tile_fb, stride, row_cnt, tile_words~);
+                                bo_stamp_tile!(mask_ptr, tx, ty, tw_cnt, th_cnt);
                             ]
                         ]
                     ]

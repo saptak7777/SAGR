@@ -36,7 +36,7 @@ fn slsp_create!(arena, width, height, format) [
     ret desc_ptr;
 ]
 
-fn slsp_stamp_box!(mask_ptr, x0_q24, y0_q24, x1_q24, y1_q24) [
+fn slsp_stamp_box!(mask_ptr, x0_q24, y0_q24, x1_q24, y1_q24, tw_cnt, th_cnt) [
     tx0 = x0_q24 >> 12;
     ty0 = y0_q24 >> 12;
     tx1 = x1_q24 >> 12;
@@ -47,8 +47,8 @@ fn slsp_stamp_box!(mask_ptr, x0_q24, y0_q24, x1_q24, y1_q24) [
     if (ty0 < 0) [
         ty0 = 0;
     ]
-    max_x = SLSP_TILES_X - 1;
-    max_y = SLSP_TILES_Y - 1;
+    max_x = tw_cnt - 1;
+    max_y = th_cnt - 1;
     if (tx1 > max_x) [
         tx1 = max_x;
     ]
@@ -59,45 +59,32 @@ fn slsp_stamp_box!(mask_ptr, x0_q24, y0_q24, x1_q24, y1_q24) [
     x_limit = tx1 + 1;
     loop (cur_y:SLSP_TILES_Y = ty0 .. y_limit) [
         loop (cur_x:SLSP_TILES_X = tx0 .. x_limit) [
-            bo_stamp_tile!(mask_ptr, cur_x, cur_y);
+            bo_stamp_tile!(mask_ptr, cur_x, cur_y, tw_cnt, th_cnt);
         ]
     ]
     ret 0;
 ]
 
-fn slsp_beam_flush_tile!(fb_base, tx, ty, stride, tile_words~) [
-    y_pixel_off = ty * TILE_DIM;
-    y_byte_off = y_pixel_off * stride;
-    x_byte_off = tx * 64;
-    dest_base = fb_base + y_byte_off + x_byte_off;
-    loop (row:TILE_DIM = 0 .. TILE_DIM) [
-        row_byte_off = row * stride;
-        row_dest = dest_base + row_byte_off;
-        tile_row_off = row * TILE_SCANLINE_WORDS;
+fn slsp_beam_flush_tile!(dest_base, stride, rows, tile_words~) [
+    loop (row:TILE_DIM = 0 .. rows) [
         loop (col:TILE_SCANLINE_WORDS = 0 .. TILE_SCANLINE_WORDS) [
-            word_idx = tile_row_off + col;
-            val = tile_words@[word_idx];
-            row_dest@[col] = val;
+            val = tile_words@[col];
+            dest_base@[col] = val;
         ]
+        dest_base = dest_base + stride;
+        tile_words = tile_words + 64;
     ]
     ret 0;
 ]
 
-fn slsp_read_tile!(fb_base, tx, ty, stride, tile_words) [
-    y_pixel_off = ty * TILE_DIM;
-    y_byte_off = y_pixel_off * stride;
-    x_byte_off = tx * 64;
-    y_off = fb_base + y_byte_off;
-    src_base = y_off + x_byte_off;
-    loop (row:TILE_DIM = 0 .. TILE_DIM) [
-        row_byte_off = row * stride;
-        row_src = src_base + row_byte_off;
-        tile_row_off = row * TILE_SCANLINE_WORDS;
+fn slsp_read_tile!(src_base, stride, rows, tile_words) [
+    loop (row:TILE_DIM = 0 .. rows) [
         loop (col:TILE_SCANLINE_WORDS = 0 .. TILE_SCANLINE_WORDS) [
-            word_idx = tile_row_off + col;
-            val = row_src@[col];
-            tile_words@[word_idx] = val;
+            val = src_base@[col];
+            tile_words@[col] = val;
         ]
+        src_base = src_base + stride;
+        tile_words = tile_words + 64;
     ]
     ret 0;
 ]

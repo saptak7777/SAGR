@@ -55,13 +55,11 @@ fn test_direct_opaque_beam_flush!(arena) [
     tx = 2;
     ty = 2;
     stride = 7680;
-    slsp_beam_flush_tile!(fb_ptr, tx, ty, stride, raw_tile~);
-
-    // Read back framebuffer memory to verify exact bit-for-bit flush
     y_pixel_off = ty * 16;
     y_byte_off = y_pixel_off * stride;
     x_byte_off = tx * 64;
     dest_base = fb_ptr + y_byte_off + x_byte_off;
+    slsp_beam_flush_tile!(dest_base, stride, TILE_DIM, raw_tile~);
 
     loop (row:TILE_DIM = 0 .. TILE_DIM) [
         row_byte_off = row * stride;
@@ -147,8 +145,8 @@ fn test_solid_broadcast!(arena) [
 ]
 
 fn test_stape_shutter_culling!(arena) [
-    shutter_mask = arena_alloc_words!(arena, 128);
-    loop (i:128 = 0 .. 128) [
+    shutter_mask = arena_alloc_words!(arena, 512);
+    loop (i:512 = 0 .. 512) [
         shutter_mask@[i] = 0;
     ]
 
@@ -160,7 +158,7 @@ fn test_stape_shutter_culling!(arena) [
     tape@[0] = w0_bg;
     tape@[1] = 0;
     tape@[2] = 0;
-    tape@[3] = 1 << 15; // Row 15
+    tape@[3] = (15 << 32) | 15; // Row 15
 
     // Cord 1: Foreground shutter covering tiles [10..20, 10..20]
     // OP=1, EFFECT=2 (shutter), Tx=[10..20]
@@ -168,14 +166,10 @@ fn test_stape_shutter_culling!(arena) [
     tape@[4] = w0_shutter;
     tape@[5] = 0;
     tape@[6] = 0;
-    row_mask_shutter = 0;
-    loop (r:11 = 10 .. 21) [
-        row_mask_shutter = row_mask_shutter | (1 << r);
-    ]
-    tape@[7] = row_mask_shutter;
+    tape@[7] = (10 << 32) | 20;
 
     // Execute backward shutter reaper
-    reaped = hd_reap_shutter!(tape, 2, shutter_mask);
+    reaped = hd_reap_shutter!(tape, 2, shutter_mask, 120, 68);
 
     if (reaped != 1) [
         ret 1;
@@ -251,8 +245,8 @@ fn test_stile_dims_simplified!(arena) [
 
 // Test 9: Rect Shutter Interior Stamping & Occlusion Reaper
 fn test_shutter_rect_reaper!(arena) [
-    shutter_mask = arena_alloc_words!(arena, 128);
-    loop (i:128 = 0 .. 128) [
+    shutter_mask = arena_alloc_words!(arena, 512);
+    loop (i:512 = 0 .. 512) [
         shutter_mask@[i] = 0;
     ]
 
@@ -263,19 +257,12 @@ fn test_shutter_rect_reaper!(arena) [
     tape@[0] = w0_bg;
     tape@[1] = 0;
     tape@[2] = 0;
-    row_mask_bg = 0;
-    loop (r_bg:3 = 8 .. 11) [
-        row_mask_bg = row_mask_bg | (1 << r_bg);
-    ]
-    tape@[3] = row_mask_bg;
+    tape@[3] = (8 << 32) | 10;
 
     // Cord 1 & 2: Shutter Rect with full bounding span Tx=[10..20], Ty=[5..15]
     // Interior tiles are strictly Tx: [11..19], Ty: [6..14]
     w0_shutter = (1 << 56) | (2 << 48) | (10 << 40) | (20 << 32) | 4294967295;
-    row_mask_shutter = 0;
-    loop (r_sh:11 = 5 .. 16) [
-        row_mask_shutter = row_mask_shutter | (1 << r_sh);
-    ]
+    row_mask_shutter = (5 << 32) | 15;
 
     // Left vertical cord
     tape@[4] = w0_shutter;
@@ -290,7 +277,7 @@ fn test_shutter_rect_reaper!(arena) [
     tape@[11] = row_mask_shutter;
 
     // Execute backward shutter reaper on 3 cords
-    reaped = hd_reap_shutter!(tape, 3, shutter_mask);
+    reaped = hd_reap_shutter!(tape, 3, shutter_mask, 120, 68);
 
     // Background cord must be reaped (occluded by the shutter rect interior)
     if (reaped != 1) [
@@ -578,7 +565,7 @@ fn test_end_to_end_raster_render!(arena) [
     fb_ptr = arena_alloc_words!(arena, fb_words);
     stride = 7680;
 
-    stile_flush_opaque!(fb_ptr, stile_buf, 0, 0, 0, stride);
+    slsp_beam_flush_tile!(fb_ptr, stride, TILE_DIM, tile0_ptr~);
 
     fb_w0 = fb_ptr@[0];
     if (fb_w0 != two_reds) [ ret 1; ]
@@ -611,8 +598,8 @@ fn test_end_to_end_raster_render!(arena) [
 
 // Test 16: End-to-End .stape Shutter Reap Occlusion & Backdrop Weave
 fn test_end_to_end_vector_shutter!(arena) [
-    shutter_mask = arena_alloc_words!(arena, 128);
-    loop (i:128 = 0 .. 128) [
+    shutter_mask = arena_alloc_words!(arena, 512);
+    loop (i:512 = 0 .. 512) [
         shutter_mask@[i] = 0;
     ]
 
@@ -634,7 +621,7 @@ fn test_end_to_end_vector_shutter!(arena) [
     w0_b0 = sh_txlo0 | sh_txhi0;
     w0_c0 = w0_a0 | w0_b0;
     w0_bg = w0_c0 | 4278190335;
-    row_mask_bg = 1 << 15;
+    row_mask_bg = (15 << 32) | 15;
     cords_ptr@[0] = w0_bg;
     cords_ptr@[1] = 0;
     cords_ptr@[2] = 0;
@@ -648,11 +635,7 @@ fn test_end_to_end_vector_shutter!(arena) [
     w0_b1 = sh_txlo1 | sh_txhi1;
     w0_c1 = w0_a1 | w0_b1;
     w0_shutter = w0_c1 | 4294967295;
-    row_mask_sh = 0;
-    loop (r:11 = 10 .. 21) [
-        sh_bit = 1 << r;
-        row_mask_sh = row_mask_sh | sh_bit;
-    ]
+    row_mask_sh = (10 << 32) | 20;
     cords_ptr@[4] = w0_shutter;
     cords_ptr@[5] = 0;
     cords_ptr@[6] = 0;
@@ -666,13 +649,13 @@ fn test_end_to_end_vector_shutter!(arena) [
     w0_b2 = sh_txlo2 | sh_txhi2;
     w0_c2 = w0_a2 | w0_b2;
     w0_out = w0_c2 | 4278190335;
-    row_mask_out = 1 << 5;
+    row_mask_out = (5 << 32) | 5;
     cords_ptr@[8] = w0_out;
     cords_ptr@[9] = 0;
     cords_ptr@[10] = 0;
     cords_ptr@[11] = row_mask_out;
 
-    reaped = stape_reap!(stape_buf, shutter_mask);
+    reaped = stape_reap!(stape_buf, shutter_mask, 120, 68);
     if (reaped != 1) [ ret 1; ]
 
     w0_reaped = cords_ptr@[0];
@@ -681,9 +664,9 @@ fn test_end_to_end_vector_shutter!(arena) [
     w0_survived = cords_ptr@[8];
     if (w0_survived != w0_out) [ ret 3; ]
 
-    is_shut_in = bo_test_tile(shutter_mask, 15, 15);
+    is_shut_in = bo_test_tile(shutter_mask, 15, 15, 120, 68);
     if (is_shut_in != 1) [ ret 4; ]
-    is_shut_out = bo_test_tile(shutter_mask, 5, 5);
+    is_shut_out = bo_test_tile(shutter_mask, 5, 5, 120, 68);
     if (is_shut_out != 0) [ ret 5; ]
 
     in_bd = arena_alloc_words!(arena, 2);
@@ -774,7 +757,7 @@ fn test_end_to_end_bake_to_sagr_core!(arena) [
     if (px_i != green) [
         ret 5;
     ]
-    bit_m = bo_test_tile(mask, 2, 1);
+    bit_m = bo_test_tile(mask, 2, 1, 120, 68);
     if (bit_m != 1) [
         ret 6;
     ]
@@ -983,10 +966,528 @@ fn test_end_to_end_bake_trg_to_msdf!(arena) [
     ret 0;
 ]
 
+fn fill_rect_stape!(stape, x0, y0, x1, y1, rgba, eff) [
+    loop (hi:8 = 0 .. 8) [
+        stape@[hi] = 0;
+    ]
+    sh_mg = BAKE_STAPE_MAGIC << 32;
+    stape@[0] = sh_mg | 2;
+    cords = stape + 64;
+    tx0 = x0 >> 12;
+    tx1 = x1 >> 12;
+    ty0 = y0 >> 12;
+    ty1 = y1 >> 12;
+    sh_op = 1 << 56;
+    sh_ef = eff << 48;
+    op_ef = sh_op | sh_ef;
+    sh_tx0 = tx0 << 40;
+    sh_t0h = tx0 << 32;
+    w0_l = op_ef | sh_tx0 | sh_t0h | rgba;
+    cords@[0] = w0_l;
+    cords@[1] = (x0 << 32) | (y0 & 4294967295);
+    cords@[2] = (x0 << 32) | (y1 & 4294967295);
+    w3_y = (ty0 << 32) | (ty1 & 4294967295);
+    cords@[3] = w3_y;
+    sh_tx1 = tx1 << 40;
+    sh_t1h = tx1 << 32;
+    w0_r = op_ef | sh_tx1 | sh_t1h | rgba;
+    cords@[4] = w0_r;
+    cords@[5] = (x1 << 32) | (y1 & 4294967295);
+    cords@[6] = (x1 << 32) | (y0 & 4294967295);
+    cords@[7] = w3_y;
+    ret 0;
+]
+
+// Test 19: Multi-Call Accumulation, Non-120 Stride, Native 4K (ty=134), & Col-119 Shutter
+fn test_pin_alignment_and_4k!(arena) [
+    stape = arena_alloc_words!(arena, 32);
+    stape_sh = arena_alloc_words!(arena, 32);
+    red = 4278190335;
+    blue = 4294901760;
+
+    // 1. Multi-call mask accumulation on 1920x1080 (tw=120, th=67)
+    surf_hd = slsp_create!(arena, 1920, 1080, 0);
+    if (surf_hd == 0) [ ret 1; ]
+    mask_hd = surf_hd.SLSP_WORD_MASK_PTR;
+    fill_rect_stape!(stape, 4096, 4096, 8192, 8192, red, 1);
+    rc1 = sagr_core!(stape, 128, surf_hd, arena);
+    if (rc1 != 0) [ ret 2; ]
+    fill_rect_stape!(stape, 8192, 8192, 12288, 12288, blue, 1);
+    rc2 = sagr_core!(stape, 128, surf_hd, arena);
+    if (rc2 != 0) [ ret 3; ]
+    if (bo_test_tile(mask_hd, 1, 1, 120, 68) != 1) [ ret 4; ]
+    if (bo_test_tile(mask_hd, 2, 2, 120, 68) != 1) [ ret 5; ]
+
+    // 2. Non-120 stride (1376x768, tw=86, th=48) at tile (5, 47)
+    surf_wx = slsp_create!(arena, 1376, 768, 0);
+    if (surf_wx == 0) [ ret 6; ]
+    mask_wx = surf_wx.SLSP_WORD_MASK_PTR;
+    fb_wx = surf_wx.SLSP_WORD_FB_PTR;
+    fill_rect_stape!(stape, 20480, 192512, 24576, 196608, red, 1);
+    rc3 = sagr_core!(stape, 128, surf_wx, arena);
+    if (rc3 != 0) [ ret 7; ]
+    if (bo_test_tile(mask_wx, 5, 47, 86, 48) != 1) [ ret 8; ]
+    off_wx = (752 * 5504) + 320;
+    px_wx = fb_wx@[(off_wx >> 3)] & 4294967295;
+    if (px_wx != red) [ ret 9; ]
+
+    // 3. Native 4K (3840x2160, tw=240, th=135) at tile (10, 134), y=2144..2160
+    surf_4k = slsp_create!(arena, 3840, 2160, 0);
+    if (surf_4k == 0) [ ret 10; ]
+    mask_4k = surf_4k.SLSP_WORD_MASK_PTR;
+    fb_4k = surf_4k.SLSP_WORD_FB_PTR;
+    fill_rect_stape!(stape, 40960, 548864, 45056, 552960, blue, 1);
+    rc4 = sagr_core!(stape, 128, surf_4k, arena);
+    if (rc4 != 0) [ ret 11; ]
+    if (bo_test_tile(mask_4k, 10, 134, 240, 135) != 1) [ ret 12; ]
+    off_4k = (2144 * 15360) + 640;
+    px_4k = fb_4k@[(off_4k >> 3)] & 4294967295;
+    if (px_4k != blue) [ ret 13; ]
+
+    // 4. Col-119 fullscreen shutter occlusion (background at tx=119, ty=1..2 behind 1920x1080 shutter)
+    shutter_mask = arena_alloc_words!(arena, 512);
+    cords_r = stape_sh + 64;
+    sh_mg = BAKE_STAPE_MAGIC << 32;
+    stape_sh@[0] = sh_mg | 3;
+    w0_r0 = (1 << 56) | (1 << 48) | (119 << 40) | (119 << 32) | red;
+    cords_r@[0] = w0_r0;
+    cords_r@[1] = (487424 << 32) | 4096;
+    cords_r@[2] = (487424 << 32) | 8192;
+    cords_r@[3] = (1 << 32) | 2;
+    w0_s = (1 << 56) | (2 << 48) | (0 << 40) | (120 << 32) | blue;
+    cords_r@[4] = w0_s;
+    cords_r@[5] = 0;
+    cords_r@[6] = 276480;
+    cords_r@[7] = (0 << 32) | 67;
+    cords_r@[8] = w0_s;
+    cords_r@[9] = (491520 << 32) | 276480;
+    cords_r@[10] = (491520 << 32);
+    cords_r@[11] = (0 << 32) | 67;
+    reap_c119 = stape_reap!(stape_sh, shutter_mask, 120, 68);
+    if (reap_c119 != 1) [ ret 14; ]
+    ret 0;
+]
+
+// Test 20: Fullscreen 1920x1000 & 4K Shutter Edge Cases, Negative Clips, & PRNG End-to-End Fuzzing
+fn test_full_redesign_edge_and_fuzz!(arena) [
+    red = 4278190335;
+    blue = 4294901760;
+    stape = arena_alloc_words!(arena, 128);
+    cords = stape + 64;
+    sh_mg = BAKE_STAPE_MAGIC << 32;
+
+    // 1. Replicate fs_shutter (1920x1000 background + [16..1808, 16..976] shutter) end-to-end:
+    // Ensures column 119 (x=1904) is NOT dropped like e76021e's tx_hi=119 clamp bug!
+    surf_fs = slsp_create!(arena, 1920, 1000, 0);
+    if (surf_fs == 0) [ ret 1; ]
+    fb_fs = surf_fs.SLSP_WORD_FB_PTR;
+    mask_fs = surf_fs.SLSP_WORD_MASK_PTR;
+    src_trg = arena_alloc_words!(arena, 32);
+    loop (h0:8 = 0 .. 8) [
+        src_trg@[h0] = 0;
+    ]
+    // Use fill_rect_stape! for 1920x1000 rect at y=0..1000 (ty=0..62), x=0..1920 (tx=0..120)
+    fill_rect_stape!(stape, 0, 0, 491520, 256000, 2147548928, 1);
+    if (sagr_core!(stape, 128, surf_fs, arena) != 0) [ ret 2; ]
+    fill_rect_stape!(stape, 4096, 4096, 462848, 249856, 2164195328, 2);
+    if (sagr_core!(stape, 128, surf_fs, arena) != 0) [ ret 3; ]
+    // Verify BOTH left edge (0, 500) and col-119 right edge (1904, 500) are non-zero!
+    off_l = (500 * 7680);
+    off_r = (500 * 7680) + (1904 * 4);
+    px_l = fb_fs@[(off_l >> 3)] & 4294967295;
+    px_r = fb_fs@[(off_r >> 3)] & 4294967295;
+    if ((px_l == 0) | (px_r == 0)) [ ret 4; ]
+    if (bo_test_tile(mask_fs, 119, 31, 120, 62) != 1) [ ret 5; ]
+
+    // 2. 4K (3840x2160) Col-239 & Row-134 fullscreen shutter reap + pixel write
+    surf_4k = slsp_create!(arena, 3840, 2160, 0);
+    if (surf_4k == 0) [ ret 6; ]
+    fb_4k = surf_4k.SLSP_WORD_FB_PTR;
+    mask_4k = surf_4k.SLSP_WORD_MASK_PTR;
+    loop (hi2:8 = 0 .. 8) [
+        stape@[hi2] = 0;
+    ]
+    stape@[0] = sh_mg | 3;
+    // Background pure cord at tile (239, 134): inside [1..239, 1..134] interior of 3840x2160 shutter!
+    w0_bg = (1 << 56) | (1 << 48) | (239 << 40) | (239 << 32) | red;
+    cords@[0] = w0_bg;
+    cords@[1] = (978944 << 32) | 548864;
+    cords@[2] = (978944 << 32) | 552960;
+    cords@[3] = (134 << 32) | 134;
+    // Fullscreen 4K shutter: x=[0..3840] (tx=0..240), y=[0..2160] (ty=0..135) -> interior [1..239, 1..134]
+    w0_sh = (1 << 56) | (2 << 48) | (0 << 40) | (240 << 32) | blue;
+    cords@[4] = w0_sh;
+    cords@[5] = 0;
+    cords@[6] = 552960;
+    cords@[7] = (0 << 32) | 135;
+    cords@[8] = w0_sh;
+    cords@[9] = (983040 << 32) | 552960;
+    cords@[10] = (983040 << 32);
+    cords@[11] = (0 << 32) | 135;
+    if (sagr_core!(stape, 160, surf_4k, arena) != 0) [ ret 7; ]
+    // Verify background cord was reaped and tile (239, 134) is blue & stamped
+    if (cords@[0] != 0) [ ret 8; ]
+    if (bo_test_tile(mask_4k, 239, 134, 240, 135) != 1) [ ret 9; ]
+    off_c239 = (2144 * 15360) + (3824 * 4);
+    px_4k = fb_4k@[(off_c239 >> 3)] & 4294967295;
+    if (px_4k != blue) [ ret 10; ]
+
+    // 3. PRNG fuzzing 64 random multi-group rects across non-120 stride surface (1376x768, tw=86, th=48 -> 65 mask words)
+    surf_wx = slsp_create!(arena, 1376, 768, 0);
+    if (surf_wx == 0) [ ret 11; ]
+    mask_wx = surf_wx.SLSP_WORD_MASK_PTR;
+    seed = 42424242;
+    mul = 6364136223846793005;
+    add = 1442695040888963407;
+    loop (run:32 = 0 .. 32) [
+        loop (hi3:8 = 0 .. 8) [
+            stape@[hi3] = 0;
+        ]
+        stape@[0] = sh_mg | 4;
+        loop (rect_i:2 = 0 .. 2) [
+            seed = (seed * mul) + add;
+            rx0 = (((seed >> 32) & 2047) - 128) << 8;
+            seed = (seed * mul) + add;
+            rw = (16 + ((seed >> 32) & 511)) << 8;
+            seed = (seed * mul) + add;
+            ry0 = (((seed >> 32) & 1023) - 64) << 8;
+            seed = (seed * mul) + add;
+            rh = (16 + ((seed >> 32) & 255)) << 8;
+            rx1 = rx0 + rw;
+            ry1 = ry0 + rh;
+            seed = (seed * mul) + add;
+            col = ((seed >> 32) & 16777215) | ((128 + (rect_i * 127)) << 24);
+            eff = 1 + rect_i;
+            tx0 = rx0 >> 12;
+            tx1 = rx1 >> 12;
+            ty0 = ry0 >> 12;
+            ty1 = ry1 >> 12;
+            cb = rect_i * 8;
+            sh_op = 1 << 56;
+            sh_ef = eff << 48;
+            oe = sh_op | sh_ef;
+            w0a = oe | ((tx0 & 255) << 40) | ((tx0 & 255) << 32) | col;
+            w3v = (ty0 << 32) | (ty1 & 4294967295);
+            cords@[cb] = w0a;
+            cords@[(cb + 1)] = (rx0 << 32) | (ry0 & 4294967295);
+            cords@[(cb + 2)] = (rx0 << 32) | (ry1 & 4294967295);
+            cords@[(cb + 3)] = w3v;
+            w0b = oe | ((tx1 & 255) << 40) | ((tx1 & 255) << 32) | col;
+            cords@[(cb + 4)] = w0b;
+            cords@[(cb + 5)] = (rx1 << 32) | (ry1 & 4294967295);
+            cords@[(cb + 6)] = (rx1 << 32) | (ry0 & 4294967295);
+            cords@[(cb + 7)] = w3v;
+        ]
+        if (sagr_core!(stape, 192, surf_wx, arena) != 0) [ ret 12; ]
+    ]
+    // Ensure OOB mask words [65..511] on 1376x768 (86*48=4128 bits = 65 words) stay clean 0!
+    loop (mw:447 = 65 .. 512) [
+        if (mask_wx@[mw] != 0) [ ret 13; ]
+    ]
+    ret 0;
+]
+
+// Test 21: sagr_core! 800-Word Scratch Boundary Canaries, Intra-Frame 512..799 Sentinels & Partial-OOM Checks
+fn test_sagr_core_scratch_canary_and_oom!(arena) [
+    // 1. Contract size invariants
+    if (SAGR_SCRATCH_WORDS < SLSP_DIRTY_WORDS) [ ret 1; ]
+    cover_and_warp = TILE_PIXELS + LOOM_WARP_SCRATCH_WORDS;
+    if (cover_and_warp < SLSP_DIRTY_WORDS) [ ret 2; ]
+
+    // 2. Build 4K surface and shutter+tile tape in outer arena
+    surf_4k = slsp_create!(arena, 3840, 2160, 0);
+    if (surf_4k == 0) [ ret 3; ]
+    fb_4k = surf_4k.SLSP_WORD_FB_PTR;
+    stape = arena_alloc_words!(arena, 32);
+    loop (h0:8 = 0 .. 8) [
+        stape@[h0] = 0;
+    ]
+    sh_mg = BAKE_STAPE_MAGIC << 32;
+    stape@[0] = sh_mg | 3;
+    cords = stape + 64;
+    red = 4278190335;
+    blue = 4294901760;
+    w0_bg = (1 << 56) | (1 << 48) | (10 << 40) | (10 << 32) | red;
+    cords@[0] = w0_bg;
+    cords@[1] = (40960 << 32) | 548864;
+    cords@[2] = (40960 << 32) | 552960;
+    cords@[3] = (134 << 32) | 134;
+    w0_sh = (1 << 56) | (2 << 48) | (0 << 40) | (240 << 32) | blue;
+    cords@[4] = w0_sh;
+    cords@[5] = 0;
+    cords@[6] = 552960;
+    cords@[7] = (0 << 32) | 135;
+    cords@[8] = w0_sh;
+    cords@[9] = (983040 << 32) | 552960;
+    cords@[10] = (983040 << 32);
+    cords@[11] = (0 << 32) | 135;
+
+    // 3. Tight 800-word sub-arena + 16 post-limit guard canaries (4K render)
+    canary = -2401053088876218488;
+    raw_tight = arena_alloc_words!(arena, 819);
+    tight_sz = 24 + (800 * 8);
+    sub_arena = arena_init!(raw_tight~, tight_sz);
+    sub_base = sub_arena.ARENA_NEXT;
+    loop (pi:800 = 0 .. 800) [
+        sub_base@[pi] = 7777777;
+    ]
+    loop (gi:16 = 0 .. 16) [
+        g_idx = 800 + gi;
+        sub_base@[g_idx] = canary;
+    ]
+    rc_draw = sagr_core!(stape, 160, surf_4k, sub_arena);
+    if (rc_draw != 0) [ ret 4; ]
+    if (sub_arena.ARENA_NEXT != sub_arena.ARENA_LIMIT) [ ret 5; ]
+    off_4k = (2144 * 15360) + (160 * 4);
+    px_4k = fb_4k@[(off_4k >> 3)] & 4294967295;
+    if (px_4k != blue) [ ret 6; ]
+    loop (gc:16 = 0 .. 16) [
+        c_idx = 800 + gc;
+        if (sub_base@[c_idx] != canary) [ ret 7; ]
+    ]
+
+    // 4. Intra-frame 512..799 + post-limit 800..815 sentinel check (0 woven tiles)
+    stape_nop = arena_alloc_words!(arena, 16);
+    loop (hn:16 = 0 .. 16) [
+        stape_nop@[hn] = 0;
+    ]
+    stape_nop@[0] = sh_mg | 1;
+    sub_arena.ARENA_NEXT = sub_arena.ARENA_START;
+    loop (fi:512 = 0 .. 512) [
+        sub_base@[fi] = 7777777;
+    ]
+    loop (si:304 = 512 .. 816) [
+        sub_base@[si] = canary;
+    ]
+    rc_nop = sagr_core!(stape_nop, 128, surf_4k, sub_arena);
+    if (rc_nop != 0) [ ret 8; ]
+    if (sub_base@[511] != 0) [ ret 9; ]
+    loop (sc:304 = 512 .. 816) [
+        if (sub_base@[sc] != canary) [ ret 10; ]
+    ]
+
+    // 5. Partial-OOM rejection (300 words & 799 words -> atomic ret 3, no canary corruption)
+    raw_oom1 = arena_alloc_words!(arena, 320);
+    oom1_sz = 24 + (300 * 8);
+    oom1 = arena_init!(raw_oom1~, oom1_sz);
+    b1 = oom1.ARENA_NEXT;
+    loop (o1i:16 = 0 .. 16) [
+        o1_idx = 300 + o1i;
+        b1@[o1_idx] = canary;
+    ]
+    rc_o1 = sagr_core!(stape, 160, surf_4k, oom1);
+    if (rc_o1 != 3) [ ret 11; ]
+    if (oom1.ARENA_NEXT != oom1.ARENA_START) [ ret 12; ]
+    loop (o1c:16 = 0 .. 16) [
+        o1_chk = 300 + o1c;
+        if (b1@[o1_chk] != canary) [ ret 13; ]
+    ]
+
+    raw_oom2 = arena_alloc_words!(arena, 819);
+    oom2_sz = 24 + (799 * 8);
+    oom2 = arena_init!(raw_oom2~, oom2_sz);
+    b2 = oom2.ARENA_NEXT;
+    loop (o2i:16 = 0 .. 16) [
+        o2_idx = 799 + o2i;
+        b2@[o2_idx] = canary;
+    ]
+    rc_o2 = sagr_core!(stape, 160, surf_4k, oom2);
+    if (rc_o2 != 3) [ ret 14; ]
+    if (oom2.ARENA_NEXT != oom2.ARENA_START) [ ret 15; ]
+    loop (o2c:16 = 0 .. 16) [
+        o2_chk = 799 + o2c;
+        if (b2@[o2_chk] != canary) [ ret 16; ]
+    ]
+
+    ret 0;
+]
+
+// Test 22: Partial-Height Surfaces (1920x1080 rows 1072..1079, 1920x1, 1920x17) & Full-Row Post-FB Canaries
+fn test_partial_height_1080p_and_fb_canary!(arena) [
+    red = 4278190335;
+    blue = 4294901760;
+    green_half = (128 << 24) | (128 << 8);
+    canary = -2401053088876218488;
+    sh_mg = BAKE_STAPE_MAGIC << 32;
+
+    // 1. Tight 1920x1080 exact-size fb + immediate 960-word (7,680 B) virtual row-1080 canary
+    fb_bytes = 8294400;
+    fb = arena_alloc_words!(arena, 1036800);
+    canary_row = arena_alloc_words!(arena, 960);
+    exp_can = fb + fb_bytes;
+    if (canary_row != exp_can) [ ret 1; ]
+    loop (zr:8 = 0 .. 8) [
+        y_row = 1072 + zr;
+        y_clear = y_row * 960;
+        loop (zc:960 = 0 .. 960) [
+            fb_zidx = y_clear + zc;
+            fb@[fb_zidx] = 0;
+        ]
+    ]
+    loop (ci:960 = 0 .. 960) [
+        canary_row@[ci] = canary;
+    ]
+    mask = arena_alloc_words!(arena, SLSP_DIRTY_WORDS);
+    slsp_clear_dirty!(mask);
+    surf = arena_alloc_words!(arena, SLSP_DESC_WORDS);
+    surf.SLSP_WORD_DIMS = (1080 << 32) | 1920;
+    surf.SLSP_WORD_STRIDE_FMT = 7680;
+    surf.SLSP_WORD_FB_PTR = fb;
+    surf.SLSP_WORD_MASK_PTR = mask;
+
+    // Render opaque red strip covering y=1072..1080 (ty=67, row_cnt=8) across x=0..1920
+    stape = arena_alloc_words!(arena, 32);
+    loop (h0:8 = 0 .. 8) [ stape@[h0] = 0; ]
+    stape@[0] = sh_mg | 2;
+    cords = stape + 64;
+    w0_r = (1 << 56) | (1 << 48) | (0 << 40) | (119 << 32) | red;
+    w3_r = (67 << 32) | 67;
+    cords@[0] = w0_r;
+    cords@[1] = (0 << 32) | 274432;
+    cords@[2] = (0 << 32) | 276480;
+    cords@[3] = w3_r;
+    cords@[4] = w0_r;
+    cords@[5] = (491520 << 32) | 276480;
+    cords@[6] = (491520 << 32) | 274432;
+    cords@[7] = w3_r;
+    if (sagr_core!(stape, 128, surf, arena) != 0) [ ret 2; ]
+
+    // Check y=1072 (top of ty=67) and y=1079 (final partial row of 1080p) at col 0 & col 119 (x=1904)
+    off_tl = (1072 * 7680) + (1904 * 4);
+    off_bl = (1079 * 7680) + 0;
+    off_br = (1079 * 7680) + (1904 * 4);
+    px_tl = fb@[(off_tl >> 3)] & 4294967295;
+    px_bl = fb@[(off_bl >> 3)] & 4294967295;
+    px_br = fb@[(off_br >> 3)] & 4294967295;
+    if (px_tl != red) [ ret 3; ]
+    if (px_bl != red) [ ret 4; ]
+    if (px_br != red) [ ret 5; ]
+    if (bo_test_tile(mask, 119, 67, 120, 68) != 1) [ ret 6; ]
+
+    // Composite translucent green over tile (0, 67) -> triggers slsp_read_tile! + source-over + flush(row_cnt=8)
+    w0_g = (1 << 56) | (1 << 48) | (0 << 40) | (0 << 32) | green_half;
+    cords@[0] = w0_g;
+    cords@[1] = (0 << 32) | 274432;
+    cords@[2] = (0 << 32) | 276480;
+    cords@[3] = w3_r;
+    cords@[4] = w0_g;
+    cords@[5] = (4096 << 32) | 276480;
+    cords@[6] = (4096 << 32) | 274432;
+    cords@[7] = w3_r;
+    if (sagr_core!(stape, 128, surf, arena) != 0) [ ret 7; ]
+    px_mix = fb@[(off_bl >> 3)] & 4294967295;
+    r_mix = px_mix & 255;
+    g_sh = px_mix >> 8;
+    g_mix = g_sh & 255;
+    if (px_mix == red) [ ret 8; ]
+    if (g_mix == 0) [ ret 8; ]
+    if (r_mix > 254) [ ret 8; ]
+
+    // All 960 row-1080 canary words (col 0..119) must remain 100% intact
+    loop (cc:960 = 0 .. 960) [
+        if (canary_row@[cc] != canary) [ ret 9; ]
+    ]
+
+    // 2. Fullscreen 1920x1080 + [0..1920, 0..1080] shutter leaves partial row ty=67 (y=1079) rendered
+    surf_fs = slsp_create!(arena, 1920, 1080, 0);
+    if (surf_fs == 0) [ ret 10; ]
+    fb_fs = surf_fs.SLSP_WORD_FB_PTR;
+    mask_fs = surf_fs.SLSP_WORD_MASK_PTR;
+    stape@[0] = sh_mg | 4;
+    w0_fs_bg = (1 << 56) | (1 << 48) | (0 << 40) | (119 << 32) | red;
+    w0_fs_sh = (1 << 56) | (2 << 48) | (0 << 40) | (119 << 32) | blue;
+    w3_fs = (0 << 32) | 67;
+    cords@[0] = w0_fs_bg;
+    cords@[1] = 0;
+    cords@[2] = 276480;
+    cords@[3] = w3_fs;
+    cords@[4] = w0_fs_bg;
+    cords@[5] = (491520 << 32) | 276480;
+    cords@[6] = (491520 << 32);
+    cords@[7] = w3_fs;
+    cords@[8] = w0_fs_sh;
+    cords@[9] = 0;
+    cords@[10] = 276480;
+    cords@[11] = w3_fs;
+    cords@[12] = w0_fs_sh;
+    cords@[13] = (491520 << 32) | 276480;
+    cords@[14] = (491520 << 32);
+    cords@[15] = w3_fs;
+    if (sagr_core!(stape, 192, surf_fs, arena) != 0) [ ret 11; ]
+    px_fs = fb_fs@[(off_br >> 3)] & 4294967295;
+    if (px_fs != blue) [ ret 12; ]
+    if (bo_test_tile(mask_fs, 119, 67, 120, 68) != 1) [ ret 13; ]
+
+    // 3. Extreme partial height 1920x1 (row_cnt=1 on ty=0) + tight post-FB canary
+    fb = arena_alloc_words!(arena, 960);
+    canary_row = arena_alloc_words!(arena, 960);
+    exp_can = fb + 7680;
+    if (canary_row != exp_can) [ ret 14; ]
+    loop (z1:960 = 0 .. 960) [
+        fb@[z1] = 0;
+        canary_row@[z1] = canary;
+    ]
+    mask = arena_alloc_words!(arena, SLSP_DIRTY_WORDS);
+    slsp_clear_dirty!(mask);
+    surf = arena_alloc_words!(arena, SLSP_DESC_WORDS);
+    surf.SLSP_WORD_DIMS = (1 << 32) | 1920;
+    surf.SLSP_WORD_STRIDE_FMT = 7680;
+    surf.SLSP_WORD_FB_PTR = fb;
+    surf.SLSP_WORD_MASK_PTR = mask;
+    stape@[0] = sh_mg | 2;
+    cords@[0] = w0_r;
+    cords@[1] = 0;
+    cords@[2] = 256;
+    cords@[3] = 0;
+    cords@[4] = w0_r;
+    cords@[5] = (491520 << 32) | 256;
+    cords@[6] = (491520 << 32);
+    cords@[7] = 0;
+    if (sagr_core!(stape, 128, surf, arena) != 0) [ ret 15; ]
+    px_tl = fb@[952] & 4294967295;
+    if (px_tl != red) [ ret 16; ]
+    loop (c1:960 = 0 .. 960) [
+        if (canary_row@[c1] != canary) [ ret 17; ]
+    ]
+
+    // 4. Extreme partial height 1920x17 (row_cnt=1 on ty=1) + tight post-FB canary
+    fb = arena_alloc_words!(arena, 16320);
+    canary_row = arena_alloc_words!(arena, 960);
+    exp_can = fb + 130560;
+    if (canary_row != exp_can) [ ret 18; ]
+    loop (z17:16320 = 0 .. 16320) [ fb@[z17] = 0; ]
+    loop (c17i:960 = 0 .. 960) [ canary_row@[c17i] = canary; ]
+    mask = arena_alloc_words!(arena, SLSP_DIRTY_WORDS);
+    slsp_clear_dirty!(mask);
+    surf = arena_alloc_words!(arena, SLSP_DESC_WORDS);
+    surf.SLSP_WORD_DIMS = (17 << 32) | 1920;
+    surf.SLSP_WORD_STRIDE_FMT = 7680;
+    surf.SLSP_WORD_FB_PTR = fb;
+    surf.SLSP_WORD_MASK_PTR = mask;
+    cords@[0] = w0_r;
+    cords@[1] = 0;
+    cords@[2] = 4352;
+    cords@[3] = 1;
+    cords@[4] = w0_r;
+    cords@[5] = (491520 << 32) | 4352;
+    cords@[6] = (491520 << 32);
+    cords@[7] = 1;
+    if (sagr_core!(stape, 128, surf, arena) != 0) [ ret 19; ]
+    off_tl = (16 * 7680) + (1904 * 4);
+    px_tl = fb@[(off_tl >> 3)] & 4294967295;
+    if (px_tl != red) [ ret 20; ]
+    if (bo_test_tile(mask, 119, 1, 120, 2) != 1) [ ret 21; ]
+    loop (c17:960 = 0 .. 960) [
+        if (canary_row@[c17] != canary) [ ret 22; ]
+    ]
+
+    ret 0;
+]
+
 fn main!() [
-    sys_mmap!(67108864);
+    sys_mmap!(268435456);
     mmap_base = 536870912;
-    arena = arena_init!(mmap_base~, 67108864);
+    arena = arena_init!(mmap_base~, 268435456);
     if (arena == 0) [
         sys_exit!(1);
     ]
@@ -1063,6 +1564,22 @@ fn main!() [
     r18 = test_end_to_end_bake_trg_to_msdf!(arena);
     if (r18 != 0) [ sys_exit!(118); ]
 
-    // All 18 tests passed!
+    // Test 19: Multi-Call Accumulation, Non-120 Stride, 4K (ty=134), & 1080p Col-119 Shutter
+    r19 = test_pin_alignment_and_4k!(arena);
+    if (r19 != 0) [ sys_exit!(119); ]
+
+    // Test 20: Fullscreen 1920x1000 & 4K Shutter Edge Cases, Negative Clips, & PRNG End-to-End Fuzzing
+    r20 = test_full_redesign_edge_and_fuzz!(arena);
+    if (r20 != 0) [ sys_exit!(120); ]
+
+    // Test 21: sagr_core! 800-Word Scratch Boundary Canaries, Intra-Frame 512..799 Sentinels & Partial-OOM Checks
+    r21 = test_sagr_core_scratch_canary_and_oom!(arena);
+    if (r21 != 0) [ sys_exit!(121); ]
+
+    // Test 22: Partial-Height Surfaces (1920x1080 rows 1072..1079, 1920x1, 1920x17) & Full-Row Post-FB Canaries
+    r22 = test_partial_height_1080p_and_fb_canary!(arena);
+    if (r22 != 0) [ sys_exit!(122); ]
+
+    // All 22 tests passed!
     sys_exit!(0);
 ]

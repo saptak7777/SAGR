@@ -93,6 +93,10 @@ BATTLE_TEST_NAMES=(
     "Test 24: Backward opaque shutter reaper (100 overlapping windows cost 1)"
     "Test 25: PRNG Fuzzing Gate - 1,000 fuzzed coordinates through clipper & loom"
     "Test 26: PRNG Stress Torture - 500 overlapping closed triangles in micro-tile"
+    "Test 27: 4K 240x136 dirty mask canary (239,135) & high-row shutter reaper (ty=70..128)"
+    "Test 28: Sequential lm_weft_row! exact prefix parity & w3 [ty_lo, ty_hi] culling"
+    "Test 29: PRNG Fuzzing Gate - 299 random 4K boxes through shutter reaper & canaries"
+    "Test 30: PRNG Multi-Tile Strip - 250 random closed shapes across rows ty=65..67"
 )
 
 set +e
@@ -106,7 +110,7 @@ if [ $BATTLE_EXIT -eq 0 ]; then
     done
     echo ""
     echo "=================================================================="
-    echo "  RESULT: ALL 26/26 BATTLE TESTS PASSED BIT-PERFECT (EXIT 0)"
+    echo "  RESULT: ALL 30/30 BATTLE TESTS PASSED BIT-PERFECT (EXIT 0)"
     echo "=================================================================="
 else
     FAIL_IDX=$((BATTLE_EXIT - 101))

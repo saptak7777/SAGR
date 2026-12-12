@@ -41,45 +41,12 @@ fn lm_resolve_evenodd(w) [
 
 fn lm_weft_row!(warp_scratch, row) [
     base = row * 16;
-    // Step 1: Shift +1 (col = 15 down to 1)
-    loop (k1:15 = 0 .. 15) [
-        col1 = 15 - k1;
-        prev1 = col1 - 1;
-        i_curr1 = base + col1;
-        i_prev1 = base + prev1;
-        c1 = warp_scratch@[i_curr1];
-        p1 = warp_scratch@[i_prev1];
-        warp_scratch@[i_curr1] = c1 + p1;
-    ]
-    // Step 2: Shift +2 (col = 15 down to 2)
-    loop (k2:14 = 0 .. 14) [
-        col2 = 15 - k2;
-        prev2 = col2 - 2;
-        i_curr2 = base + col2;
-        i_prev2 = base + prev2;
-        c2 = warp_scratch@[i_curr2];
-        p2 = warp_scratch@[i_prev2];
-        warp_scratch@[i_curr2] = c2 + p2;
-    ]
-    // Step 3: Shift +4 (col = 15 down to 4)
-    loop (k3:12 = 0 .. 12) [
-        col3 = 15 - k3;
-        prev3 = col3 - 4;
-        i_curr3 = base + col3;
-        i_prev3 = base + prev3;
-        c3 = warp_scratch@[i_curr3];
-        p3 = warp_scratch@[i_prev3];
-        warp_scratch@[i_curr3] = c3 + p3;
-    ]
-    // Step 4: Shift +8 (col = 15 down to 8)
-    loop (k4:8 = 0 .. 8) [
-        col4 = 15 - k4;
-        prev4 = col4 - 8;
-        i_curr4 = base + col4;
-        i_prev4 = base + prev4;
-        c4 = warp_scratch@[i_curr4];
-        p4 = warp_scratch@[i_prev4];
-        warp_scratch@[i_curr4] = c4 + p4;
+    acc = 0;
+    loop (c:TILE_DIM = 0 .. TILE_DIM) [
+        idx = base + c;
+        val = warp_scratch@[idx];
+        acc = acc + val;
+        warp_scratch@[idx] = acc;
     ]
     ret 0;
 ]
@@ -187,33 +154,37 @@ fn lm_weave_tile_backdrop!(tape, tape_len, tile_x, tile_y, winding_rule, in_back
     loop (ci:10000 = 0 .. tape_len) [
         off = ci * 4;
         w0 = tape@[off];
-        w1_idx = off + 1;
-        w1 = tape@[w1_idx];
-        w2_idx = off + 2;
-        w2 = tape@[w2_idx];
         w3_idx = off + 3;
         w3 = tape@[w3_idx];
 
         op = w0 >> 56;
         if (op == 1) [
-            w3_sh = w3 >> tile_y;
-            has_y = w3_sh & 1;
-            if (has_y == 1) [
-                w0_sh = w0 >> 32;
-                tx_span = w0_sh & 65535;
-                tx_lo = tx_span >> 8;
-                tx_hi = tx_span & 255;
-                dx_lo = tile_x - tx_lo;
-                dx_hi = tx_hi - tile_x;
-                oob_x = dx_lo | dx_hi;
-                x_sign = oob_x >> 63;
-                if (x_sign == 0) [
-                    x0 = w1 >> 32;
-                    y0 = w1 & 4294967295;
-                    x1 = w2 >> 32;
-                    y1 = w2 & 4294967295;
-                    lm_pluck_cord!(warp_scratch, tile_x, tile_y, x0, y0, x1, y1);
-                ]
+            ty_lo = w3 >> 32;
+            ty_hi = w3 & 4294967295;
+            dy_lo = tile_y - ty_lo;
+            dy_hi = ty_hi - tile_y;
+            oob_y = dy_lo | dy_hi;
+
+            w0_sh = w0 >> 32;
+            tx_span = w0_sh & 65535;
+            tx_lo = tx_span >> 8;
+            tx_hi = tx_span & 255;
+            dx_lo = tile_x - tx_lo;
+            dx_hi = tx_hi - tile_x;
+            oob_x = dx_lo | dx_hi;
+
+            oob_xy = oob_x | oob_y;
+            x_sign = oob_xy >> 63;
+            if (x_sign == 0) [
+                w1_idx = off + 1;
+                w1 = tape@[w1_idx];
+                w2_idx = off + 2;
+                w2 = tape@[w2_idx];
+                x0 = w1 >> 32;
+                y0 = w1 & 4294967295;
+                x1 = w2 >> 32;
+                y1 = w2 & 4294967295;
+                lm_pluck_cord!(warp_scratch, tile_x, tile_y, x0, y0, x1, y1);
             ]
         ]
     ]

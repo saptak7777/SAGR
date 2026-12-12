@@ -9,7 +9,7 @@ SAGR is straightforward to embed in operating system kernels, UEFI bootloaders, 
 ### SPINE Core Entrypoints (`sagr/sys/entry.sinc`, `sassets/sys/entry.sinc`)
 
 * `sagr_core!(tape_buf, tape_bytes, surf_ptr, arena)`
-  OS-neutral vector compositor: validates `.stape` header, reaps shutters, weaves cord groups with backdrop carry, fast-fills solid interiors, and composites partial/translucent tiles onto `surf_ptr` (returns `0` on success, `1..5` on error).
+  OS-neutral vector compositor: validates `.stape` header, reaps shutters, weaves cord groups with backdrop carry, fast-fills solid interiors, and composites partial/translucent tiles onto `surf_ptr` (returns `0` on success, `1..5` on error). **SLSP Surface Contract:** `width` is a non-zero multiple of `16` (`16..3840`), `height` is `1..2176`, and `stride >= width * 4`; any host display mode whose physical width is not divisible by `16` must pad `width`/`stride` in its host adapter.
 * `bake_core!(src_buf, src_len, kind, out_buf, arena)`
   OS-neutral in-memory baker (`BAKE_KIND_PPM=1` raw P6, `BAKE_KIND_TILE=2` `.tile.trg`, `BAKE_KIND_TAPE=3` `.tape.trg`): compiles RAM buffers into `.stile` or `.stape` at `out_buf` and returns total byte length (`>= 64`, or `1..4` on error).
 * **Bare `.safe` C Host Contract:** Jump to `base + hdr[3] + hdr[2]` (32-byte `.safe` header), pass arguments in `rcx, rdx, rbx, rsi[, rdi]`, and preserve SysV callee-saved registers (`%rbx`, `%r12`–`%r15`) across the call.
@@ -17,15 +17,15 @@ SAGR is straightforward to embed in operating system kernels, UEFI bootloaders, 
 ### Surface & Framebuffer (`sagr/sys/slsp.sinc`)
 
 * `slsp_create!(arena, width, height, format)`
-  Allocates a 32-byte surface descriptor, linear framebuffer, and 128-word dirty tile bitmask.
+  Allocates a 32-byte surface descriptor, linear framebuffer, and 512-word (4K-capable) dirty tile bitmask (`width % 16 == 0` in `16..3840`, `height` in `1..2176`).
 * `slsp_clear_dirty!(mask_ptr)`
-  Zeroes all 128 words of the dirty bitmask.
-* `slsp_stamp_box!(mask_ptr, x0_q24, y0_q24, x1_q24, y1_q24)`
-  Calculates all micro-tiles touched by a bounding box and sets their dirty bits.
-* `slsp_beam_flush_tile!(fb_base, tx, ty, stride, tile_words~)`
-  Streams a 128-word ($16 \times 16$) TrueColor RGBA tile into the destination framebuffer.
-* `slsp_read_tile!(fb_base, tx, ty, stride, tile_words)`
-  Reads a $16 \times 16$ tile from `fb_base` into `tile_words` for read-modify-write blending.
+  Zeroes all 512 words of the dirty bitmask.
+* `slsp_stamp_box!(mask_ptr, x0_q24, y0_q24, x1_q24, y1_q24, tw_cnt, th_cnt)`
+  Calculates all micro-tiles touched by a bounding box within `(tw_cnt, th_cnt)` and sets their dirty bits.
+* `slsp_beam_flush_tile!(dest_base, stride, rows, tile_words~)`
+  Streams `rows` (`1..16`) scanlines of a $16 \times 16$ TrueColor RGBA tile directly into `dest_base`.
+* `slsp_read_tile!(src_base, stride, rows, tile_words)`
+  Reads `rows` (`1..16`) scanlines of a $16 \times 16$ tile from `src_base` into `tile_words` for read-modify-write blending.
 
 ---
 
@@ -34,7 +34,7 @@ SAGR is straightforward to embed in operating system kernels, UEFI bootloaders, 
 * `lm_pluck_cord!(warp_scratch, tx, ty, x0, y0, x1, y1)`
   Slices an edge cord into sub-pixel trapezoid area fluxes and accumulates into warp columns.
 * `lm_weft_row!(warp_scratch, row)`
-  Executes the 4-cycle Hillis-Steele horizontal prefix sum across row columns ($0..15$).
+  Executes sequential horizontal prefix sum across row columns ($0..15$).
 * `lm_resolve_nonzero(w)`
   Resolves signed cumulative area using the Non-Zero winding rule ($\min(|w|, 256)$).
 * `lm_resolve_evenodd(w)`
@@ -52,11 +52,11 @@ SAGR is straightforward to embed in operating system kernels, UEFI bootloaders, 
 
 ### Heddle Compositor & Shutter Reaper (`sagr/pure/heddle.sinc`)
 
-* `hd_stamp_shutter_interior!(mask_ptr, tx0, ty0, tx1, ty1)`
+* `hd_stamp_shutter_interior!(mask_ptr, tx_lo, ty_lo, tx_hi, ty_hi, tw_cnt, th_cnt)`
   Marks the interior micro-tiles of an opaque window in the shutter bitmask.
-* `hd_is_occluded(mask_ptr, tx0, ty0, tx1, ty1)`
+* `hd_is_occluded(mask_ptr, tx_lo, ty_lo, tx_hi, ty_hi, tw_cnt, th_cnt)`
   Queries whether a rectangular region is 100% covered by opaque foreground windows.
-* `hd_reap_shutter!(tape, tape_len, mask_ptr)`
+* `hd_reap_shutter!(tape, tape_len, shutter_mask, tw_cnt, th_cnt)`
   Scans the cord tape backwards and mutates occluded draw calls into zero-cost NOPs.
 * `hd_broadcast_solid!(tile_words, solid_rgba)`
   Fills a $16 \times 16$ tile with a solid color in $128$ word writes, bypassing Loom rasterization.
@@ -73,10 +73,10 @@ SAGR is straightforward to embed in operating system kernels, UEFI bootloaders, 
   Computes integer absolute value.
 * `bo_octagonal_norm(dx, dy)`
   Approximates Euclidean 2D distance ($\max + \frac{1}{2}\min$) in 3 ALU cycles.
-* `bo_stamp_tile!(mask_ptr, tx, ty)`
-  Sets the dirty bit for micro-tile $(T_x, T_y)$ in the 128-word bitmask.
-* `bo_test_tile(mask_ptr, tx, ty)`
-  Tests whether micro-tile $(T_x, T_y)$ is marked dirty in the 128-word bitmask.
+* `bo_stamp_tile!(mask_ptr, tx, ty, tw_cnt, th_cnt)`
+  Sets the dirty bit for micro-tile $(T_x, T_y)$ within `(tw_cnt, th_cnt)` in the 512-word bitmask.
+* `bo_test_tile(mask_ptr, tx, ty, tw_cnt, th_cnt)`
+  Tests whether micro-tile $(T_x, T_y)$ within `(tw_cnt, th_cnt)` is marked dirty in the 512-word bitmask.
 
 ---
 
@@ -86,9 +86,7 @@ SAGR is straightforward to embed in operating system kernels, UEFI bootloaders, 
 * `stile_get_dims(stile_ptr)`
   Extracts the packed 32-bit `(tiles_x << 16) | tiles_y` dimensions from Word 0.
 * `stile_get_tile_ptr(stile_ptr, tile_idx)`
-  Computes the 64-byte aligned pointer to micro-tile `tile_idx` via $64 + (k \ll 10)$.
-* `stile_flush_opaque!(fb_ptr, stile_ptr, tile_idx, tx, ty, stride)`
-  Directly streams an opaque $16 \times 16$ micro-tile into the destination framebuffer (0 blend arithmetic).
+  Computes the 64-byte aligned pointer to micro-tile `tile_idx` via $64 + (k \ll 10)$ (streamed directly via `slsp_beam_flush_tile!(dest_base, stride, rows, tile_ptr~)` for opaque tiles).
 * `stile_composite_tile!(tile_scratch, stile_ptr, tile_idx)`
   Composites a translucent micro-tile into scratch memory using premultiplied Source-Over.
 
@@ -97,7 +95,7 @@ SAGR is straightforward to embed in operating system kernels, UEFI bootloaders, 
   Extracts the total 32-bit cord count from header Word 0.
 * `stape_get_cords_ptr(stape_ptr)`
   Returns pointer to the first 32-byte Cord Quad (`stape_ptr + 64`).
-* `stape_reap!(stape_ptr, shutter_mask)`
+* `stape_reap!(stape_ptr, shutter_mask, tw_cnt, th_cnt)`
   Scans cord tape backwards and culls cords occluded by opaque foreground windows.
 * `stape_weave_tile!(stape_ptr, tx, ty, winding, in_bd, out_bd, warp, cov)`
   Weaves active cords for tile $(T_x, T_y)$ into sub-pixel coverage with backdrop tension carry.
@@ -114,7 +112,7 @@ Because SAGR has **zero OS syscalls** in its rendering pipeline, it can run dire
 // UEFI C Driver / Bootloader Stub
 EFI_GRAPHICS_OUTPUT_PROTOCOL *gop = ...;
 uint32_t *framebuffer = (uint32_t*)gop->Mode->FrameBufferBase;
-uint32_t width  = gop->Mode->Info->HorizontalResolution;
+uint32_t width  = gop->Mode->Info->HorizontalResolution; // Host adapter must pad non-16-aligned widths/stride
 uint32_t height = gop->Mode->Info->VerticalResolution;
 uint32_t stride = gop->Mode->Info->PixelsPerScanLine * 4;
 

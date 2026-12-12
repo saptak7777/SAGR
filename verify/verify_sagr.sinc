@@ -167,10 +167,12 @@ fn vf_render_scene_9!(tape, mask_ptr) [
         p2_lo = 276480 & 4294967295;
         tape@[off2] = p2_hi | p2_lo;
         off3 = off + 3;
-        m3 = fl_make_row_mask(ty_lo, ty_hi);
+        m3_hi = ty_lo << 32;
+        m3_lo = ty_hi & 4294967295;
+        m3 = m3_hi | m3_lo;
         tape@[off3] = m3;
     ]
-    reaped = hd_reap_shutter!(tape, 50, mask_ptr);
+    reaped = hd_reap_shutter!(tape, 50, mask_ptr, 120, 68);
     mask_ptr@[0] = reaped;
     ret 0;
 ]
@@ -207,8 +209,8 @@ fn vf_render_scene_12!(mask_ptr) [
     loop (zi:SLSP_DIRTY_WORDS = 0 .. SLSP_DIRTY_WORDS) [
         mask_ptr@[zi] = 0;
     ]
-    bo_stamp_tile!(mask_ptr, 10, 20);
-    bo_stamp_tile!(mask_ptr, 10, 21);
+    bo_stamp_tile!(mask_ptr, 10, 20, 120, 68);
+    bo_stamp_tile!(mask_ptr, 10, 21, 120, 68);
     ret 0;
 ]
 

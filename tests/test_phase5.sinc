@@ -4,60 +4,60 @@
 // ==========================================
 
 fn test_hd_shutter_bitops!(mask_ptr) [
-    loop (zi:128 = 0 .. 128) [
+    loop (zi:512 = 0 .. 512) [
         mask_ptr@[zi] = 0;
     ]
 
-    bo_stamp_tile!(mask_ptr, 10, 20);
+    bo_stamp_tile!(mask_ptr, 10, 20, 120, 68);
 
-    if (bo_test_tile(mask_ptr, 10, 20) != 1) [ ret 1; ]
-    if (bo_test_tile(mask_ptr, 9, 20) != 0) [ ret 2; ]
-    if (bo_test_tile(mask_ptr, 11, 20) != 0) [ ret 3; ]
-    if (bo_test_tile(mask_ptr, 10, 19) != 0) [ ret 4; ]
-    if (bo_test_tile(mask_ptr, 10, 21) != 0) [ ret 5; ]
+    if (bo_test_tile(mask_ptr, 10, 20, 120, 68) != 1) [ ret 1; ]
+    if (bo_test_tile(mask_ptr, 9, 20, 120, 68) != 0) [ ret 2; ]
+    if (bo_test_tile(mask_ptr, 11, 20, 120, 68) != 0) [ ret 3; ]
+    if (bo_test_tile(mask_ptr, 10, 19, 120, 68) != 0) [ ret 4; ]
+    if (bo_test_tile(mask_ptr, 10, 21, 120, 68) != 0) [ ret 5; ]
 
     // Out of bounds safety
-    if (bo_test_tile(mask_ptr, 0 - 1, 0) != 0) [ ret 6; ]
-    if (bo_test_tile(mask_ptr, 120, 0) != 0) [ ret 7; ]
-    if (bo_test_tile(mask_ptr, 0, 68) != 0) [ ret 8; ]
+    if (bo_test_tile(mask_ptr, 0 - 1, 0, 120, 68) != 0) [ ret 6; ]
+    if (bo_test_tile(mask_ptr, 120, 0, 120, 68) != 0) [ ret 7; ]
+    if (bo_test_tile(mask_ptr, 0, 68, 120, 68) != 0) [ ret 8; ]
     ret 0;
 ]
 
 fn test_hd_shutter_interior!(mask_ptr) [
-    loop (zi:128 = 0 .. 128) [
+    loop (zi:512 = 0 .. 512) [
         mask_ptr@[zi] = 0;
     ]
 
     // Window from tx: 5..15, ty: 10..20
-    hd_stamp_shutter_interior!(mask_ptr, 5, 10, 15, 20);
+    hd_stamp_shutter_interior!(mask_ptr, 5, 10, 15, 20, 120, 68);
 
     // Border tiles must NOT be occluded (to preserve rounded corners & AA edges)
-    if (bo_test_tile(mask_ptr, 5, 10) != 0) [ ret 1; ]
-    if (bo_test_tile(mask_ptr, 15, 20) != 0) [ ret 2; ]
-    if (bo_test_tile(mask_ptr, 5, 15) != 0) [ ret 3; ]
-    if (bo_test_tile(mask_ptr, 15, 15) != 0) [ ret 4; ]
+    if (bo_test_tile(mask_ptr, 5, 10, 120, 68) != 0) [ ret 1; ]
+    if (bo_test_tile(mask_ptr, 15, 20, 120, 68) != 0) [ ret 2; ]
+    if (bo_test_tile(mask_ptr, 5, 15, 120, 68) != 0) [ ret 3; ]
+    if (bo_test_tile(mask_ptr, 15, 15, 120, 68) != 0) [ ret 4; ]
 
     // Interior tiles must BE occluded
-    if (bo_test_tile(mask_ptr, 6, 11) != 1) [ ret 5; ]
-    if (bo_test_tile(mask_ptr, 14, 19) != 1) [ ret 6; ]
-    if (bo_test_tile(mask_ptr, 10, 15) != 1) [ ret 7; ]
+    if (bo_test_tile(mask_ptr, 6, 11, 120, 68) != 1) [ ret 5; ]
+    if (bo_test_tile(mask_ptr, 14, 19, 120, 68) != 1) [ ret 6; ]
+    if (bo_test_tile(mask_ptr, 10, 15, 120, 68) != 1) [ ret 7; ]
     ret 0;
 ]
 
 fn test_hd_occlusion_query!(mask_ptr) [
-    loop (zi:128 = 0 .. 128) [
+    loop (zi:512 = 0 .. 512) [
         mask_ptr@[zi] = 0;
     ]
-    hd_stamp_shutter_interior!(mask_ptr, 5, 10, 15, 20);
+    hd_stamp_shutter_interior!(mask_ptr, 5, 10, 15, 20, 120, 68);
 
     // Completely inside interior [6..14, 11..19] -> occluded
-    if (hd_is_occluded(mask_ptr, 7, 12, 13, 18) != 1) [ ret 1; ]
+    if (hd_is_occluded(mask_ptr, 7, 12, 13, 18, 120, 68) != 1) [ ret 1; ]
 
     // Touching outer border -> NOT occluded
-    if (hd_is_occluded(mask_ptr, 5, 12, 13, 18) != 0) [ ret 2; ]
-    if (hd_is_occluded(mask_ptr, 7, 10, 13, 18) != 0) [ ret 3; ]
-    if (hd_is_occluded(mask_ptr, 7, 12, 15, 18) != 0) [ ret 4; ]
-    if (hd_is_occluded(mask_ptr, 7, 12, 13, 20) != 0) [ ret 5; ]
+    if (hd_is_occluded(mask_ptr, 5, 12, 13, 18, 120, 68) != 0) [ ret 2; ]
+    if (hd_is_occluded(mask_ptr, 7, 10, 13, 18, 120, 68) != 0) [ ret 3; ]
+    if (hd_is_occluded(mask_ptr, 7, 12, 15, 18, 120, 68) != 0) [ ret 4; ]
+    if (hd_is_occluded(mask_ptr, 7, 12, 13, 20, 120, 68) != 0) [ ret 5; ]
     ret 0;
 ]
 
@@ -65,7 +65,7 @@ fn test_hd_reaper!(tape, mask_ptr) [
     // Command 0: Background rect completely inside window (tx: 8..12, ty: 12..16)
     w0_span0 = (8 << 8) | 12;
     w0_0 = (1 << 56) | (w0_span0 << 32) | 4278190335;
-    w3_0 = fl_make_row_mask(12, 16);
+    w3_0 = (12 << 32) | 16;
     tape@[0] = w0_0;
     tape@[1] = (32768 << 32) | 49152;
     tape@[2] = (49152 << 32) | 65536;
@@ -74,7 +74,7 @@ fn test_hd_reaper!(tape, mask_ptr) [
     // Command 1: Background rect outside window (tx: 2..4, ty: 2..4)
     w0_span1 = (2 << 8) | 4;
     w0_1 = (1 << 56) | (w0_span1 << 32) | 4278190335;
-    w3_1 = fl_make_row_mask(2, 4);
+    w3_1 = (2 << 32) | 4;
     tape@[4] = w0_1;
     tape@[5] = (8192 << 32) | 8192;
     tape@[6] = (16384 << 32) | 16384;
@@ -84,13 +84,13 @@ fn test_hd_reaper!(tape, mask_ptr) [
     w0_span2 = (5 << 8) | 15;
     w0_eff2 = 2 << 48; // EFFECT_SHUTTER
     w0_2 = (1 << 56) | w0_eff2 | (w0_span2 << 32) | 4278190335;
-    w3_2 = fl_make_row_mask(10, 20);
+    w3_2 = (10 << 32) | 20;
     tape@[8] = w0_2;
     tape@[9] = (20480 << 32) | 40960;
     tape@[10] = (61440 << 32) | 81920;
     tape@[11] = w3_2;
 
-    reaped = hd_reap_shutter!(tape, 3, mask_ptr);
+    reaped = hd_reap_shutter!(tape, 3, mask_ptr, 120, 68);
 
     if (reaped != 1) [ ret 1; ]
 
@@ -346,11 +346,11 @@ fn test_hd_50_stacked_windows_gate!(tape, mask_ptr) [
         p2_lo = 276480 & 4294967295;
         tape@[off2] = p2_hi | p2_lo;
         off3 = off + 3;
-        m3 = fl_make_row_mask(ty_lo, ty_hi);
+        m3 = (ty_lo << 32) | ty_hi;
         tape@[off3] = m3;
     ]
 
-    reaped_count = hd_reap_shutter!(tape, 50, mask_ptr);
+    reaped_count = hd_reap_shutter!(tape, 50, mask_ptr, 120, 68);
 
     // Exactly 49 background windows must be reaped to NOP (0 cycles)
     if (reaped_count != 49) [
@@ -405,7 +405,7 @@ fn main!() [
         sys_exit!(1);
     ]
 
-    shutter_mask = arena_alloc_words!(arena, 128);
+    shutter_mask = arena_alloc_words!(arena, 512);
     tape = arena_alloc_words!(arena, 256);
     backdrop_in = arena_alloc_words!(arena, 16);
     backdrop_out = arena_alloc_words!(arena, 16);

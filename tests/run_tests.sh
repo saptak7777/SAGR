@@ -702,6 +702,10 @@ ASSET_TEST_NAMES=(
     "Test 16: End-to-end .stape shutter reap occlusion & backdrop weave"
     "Test 17: End-to-end TRG bake_core! -> sagr_core! multi-tile carry & alpha blend"
     "Test 18: TRG container validation, byte-0 ('A') palette & Hindi MSDF"
+    "Test 19: Multi-call accumulation, non-120 stride, 4K (ty=134) & col-119 shutter"
+    "Test 20: Fullscreen 1920x1000/4K edge shutters, negative coords & PRNG e2e fuzz"
+    "Test 21: 800-word scratch canaries, 512..799 sentinels & partial-OOM ret 3"
+    "Test 22: Partial-height 1080p/1px/17px bottom rows & row-1080 post-FB canary"
 )
 
 set +e
@@ -725,7 +729,7 @@ fi
 
 echo ""
 echo "=================================================================="
-echo "  RESULT: ALL 18/18 SOVEREIGN ASSET TESTS PASSED BIT-PERFECT (EXIT 0)"
+echo "  RESULT: ALL 22/22 SOVEREIGN ASSET TESTS PASSED BIT-PERFECT (EXIT 0)"
 echo "=================================================================="
 
 # 5. Sovereign Asset Compiler Verification (bin/sagr-bake.elf + bin/trg_encode + bin/sagr-bake wrapper)
@@ -994,9 +998,9 @@ echo "  Phase 5 (Heddle Backdrop & Shutter):       12/12 PASSED"
 echo "  Phase 6 (MSDF Typography):                 12/12 PASSED"
 echo "  Phase 7 (Deterministic Golden Oracle):     11/11 PASSED"
 echo "  Standalone Cross-Tile Regression:           1/1  PASSED"
-echo "  Sovereign Assets (.stile, .stape, .trg):   18/18 PASSED"
+echo "  Sovereign Assets (.stile, .stape, .trg):   22/22 PASSED"
 echo "=================================================================="
-echo "  TOTAL TESTS PASSED:                       102/102 BIT-PERFECT"
+echo "  TOTAL TESTS PASSED:                       106/106 BIT-PERFECT"
 echo "  CORE ENGINE STATUS: 100% CLEAN & VERIFIED (EXIT 0)"
 echo "=================================================================="
 

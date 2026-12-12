@@ -10,12 +10,6 @@ fn stile_get_tile_ptr(stile_ptr, tile_idx) [
     ret tile_ptr;
 ]
 
-fn stile_flush_opaque!(fb_ptr, stile_ptr, tile_idx, tx, ty, stride) [
-    tile_ptr = stile_get_tile_ptr(stile_ptr, tile_idx);
-    slsp_beam_flush_tile!(fb_ptr, tx, ty, stride, tile_ptr~);
-    ret 0;
-]
-
 fn stile_composite_tile!(tile_scratch, stile_ptr, tile_idx) [
     tile_ptr = stile_get_tile_ptr(stile_ptr, tile_idx);
     hd_composite_source_over!(tile_scratch, tile_ptr);

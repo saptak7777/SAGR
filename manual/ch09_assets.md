@@ -69,7 +69,7 @@ fn stile_get_tile_ptr(stile_ptr, tile_idx) [
 ### 3.2 The 4-State Alpha Lattice
 1. **Empty Air (`#00000000`)**: Skipped completely at 0 CPU cycles.
 2. **Solid Color**: Broadcast fill via `hd_broadcast_solid!`.
-3. **Opaque Texture ($\forall A = 255$)**: Streamed directly into the target framebuffer via `stile_flush_opaque!` (`slsp_beam_flush_tile!`) with **zero blend multiplications**.
+3. **Opaque Texture ($\forall A = 255$)**: Streamed directly into the target framebuffer via `stile_get_tile_ptr` + `slsp_beam_flush_tile!(dest_base, stride, rows, tile_ptr~)` with **zero blend multiplications**.
 4. **Translucent ($\exists A \in [1..254]$)**: Composited into tile scratch memory via `stile_composite_tile!` (`hd_composite_source_over!`) using premultiplied Source-Over blending.
 
 ### 3.3 Zero-Division Premultiplication Identity
@@ -98,12 +98,12 @@ Each cord quad matches the exact layout ingested by the Jacquard Loom:
 * **Word 0**: `[op:8, effect:8, tx_lo:8, tx_hi:8, rgba:32]`
   - Bit 56: OP code (`1 = PURE_CORD`)
   - Bits 48..55: Effect flags (`1 = BAKE_EFFECT_PURE`, `2 = BAKE_EFFECT_SHUTTER`)
-  - Bits 40..47: Left tile index `tx_lo` ($0..119$)
-  - Bits 32..39: Right tile index `tx_hi` ($0..119$)
+  - Bits 40..47: Left tile index `tx_lo` ($0..239$)
+  - Bits 32..39: Right tile index `tx_hi` ($0..239$)
   - Bits 0..31: Packed 32-bit RGBA color
 * **Word 1**: `(x0_q8 << 32) | y0_q8` ($Q24.8$ fixed-point coordinates)
 * **Word 2**: `(x1_q8 << 32) | y1_q8` ($Q24.8$ fixed-point coordinates)
-* **Word 3**: 64-bit $Y$-row punch-card bitmask (`fl_make_row_mask(ty_lo, ty_hi)`)
+* **Word 3**: Packed inclusive vertical tile span `(ty_lo << 32) | (ty_hi & 4294967295)` (supports 4K up to `th_cnt = 136`)
 
 ### 4.2 Wang Dyadic Curve Flattening
 Quadratic Bézier curves (`quad: x0 y0 cx cy x1 y1 #RGBA`) are split ahead of time to dyadic depth $N = 2^k$ ($k \in [0..7]$) via Wang's theorem. All emitted cord segments are strictly monotonic in $Y$, eliminating runtime curve evaluation from the client engine.
@@ -116,10 +116,10 @@ is_shutter = sh_shut & 1;
 ```
 Client code culls occluded cords backwards via `stape_reap!` ([`sassets/pure/stape.sinc`](../sassets/pure/stape.sinc)) against the Heddle shutter mask:
 ```sinc
-fn stape_reap!(stape_ptr, shutter_mask) [
+fn stape_reap!(stape_ptr, shutter_mask, tw_cnt, th_cnt) [
     cords_ptr = stape_get_cords_ptr(stape_ptr);
     cord_count = stape_get_cord_count(stape_ptr);
-    reaped = hd_reap_shutter!(cords_ptr, cord_count, shutter_mask);
+    reaped = hd_reap_shutter!(cords_ptr, cord_count, shutter_mask, tw_cnt, th_cnt);
     ret reaped;
 ]
 ```

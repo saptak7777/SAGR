@@ -36,13 +36,13 @@ SAGR does not maintain monolithic full-screen rasterization state. The viewport 
    │  │ Tile 0,0 │ Tile 1,0 │ Tile 2,0 │ Tile 3,0 │     │Tile 119,0│  Row 0
    │  ├──────────┼──────────┼──────────┼──────────┼ ─── ┼──────────┤
    │  │ Tile 0,1 │ Tile 1,1 │ Tile 2,1 │ Tile 3,1 │     │Tile 119,1│  Row 1
-1088  ├──────────┼──────────┼──────────┼──────────┼ ─── ┼──────────┤
+1080  ├──────────┼──────────┼──────────┼──────────┼ ─── ┼──────────┤
  px   │ Tile 0,2 │ Tile 1,2 │ Tile 2,2 │ Tile 3,2 │     │Tile 119,2│  Row 2
 (68   ├──────────┼──────────┼──────────┼──────────┼ ─── ┼──────────┤
-Tiles)│   ...    │   ...    │   ...    │   ...    │     │   ...    │
-   │  ├──────────┼──────────┼──────────┼──────────┼ ─── ┼──────────┤
-   ▼  │Tile 0,67 │Tile 1,67 │Tile 2,67 │Tile 3,67 │     │Tile 119,67
-      └──────────┴──────────┴──────────┴──────────┴ ─── ┴──────────┘
+rows; │   ...    │   ...    │   ...    │   ...    │     │   ...    │
+row   ├──────────┼──────────┼──────────┼──────────┼ ─── ┼──────────┤
+67=   │Tile 0,67 │Tile 1,67 │Tile 2,67 │Tile 3,67 │     │Tile 119,67
+8 px) └──────────┴──────────┴──────────┴──────────┴ ─── ┴──────────┘
 ```
 
 ### Memory Footprint of a Micro-Tile
@@ -50,12 +50,9 @@ Tiles)│   ...    │   ...    │   ...    │   ...    │     │   ...    �
 * **RGBA8 TrueColor**: $256 \times 4\text{ bytes} = 1{,}024\text{ bytes} = 128\text{ 64-bit words}$.
 * **AVX-512 Register Fit**: Exactly 16 ZMM registers (`zmm0`–`zmm15`, 64 bytes each).
 * **L1 Cache Residency**: 
-  - Warp Scratch: $272 \times 8\text{ bytes} = 2{,}176\text{ bytes}$
-  - Coverage Scratch: $256 \times 8\text{ bytes} = 2{,}048\text{ bytes}$
-  - Output Tile Words: $128 \times 8\text{ bytes} = 1{,}024\text{ bytes}$
-  - **Per-Tile Working State**: **$5{,}248\text{ bytes} \approx 5.1\text{ KB}$**
-  - Shared Screen Dirty Mask: $128 \times 8\text{ bytes} = 1{,}024\text{ bytes}$
-  - **Total Working Footprint**: **$6{,}272\text{ bytes} \approx 6.1\text{ KB}$**.
+  - Atomic `sagr_core!` Scratch Frame (`SAGR_SCRATCH_WORDS = 800`): $800 \times 8\text{ bytes} = 6{,}400\text{ bytes}$ (`cov_scratch` `2,048 B` — reused with `warp_scratch` as the `4,096 B` shutter mask in phase 1, `warp_scratch` `2,176 B`, `tile_words` `1,024 B`, `src_tile` `1,024 B`, and `backdrop_buf` `128 B`).
+  - Surface Dirty Mask (`SLSP_DIRTY_WORDS = 512`): $512 \times 8\text{ bytes} = 4{,}096\text{ bytes}$ (4K-capable up to $240 \times 136$ tiles).
+  - **Total Working Footprint**: **$10{,}496\text{ bytes} \approx 10.2\text{ KB}$** (still under one-third of a 32 KB L1D cache).
 
 Because modern x86-64 CPUs feature $32\text{ KB}$ to $48\text{ KB}$ of L1 Data Cache per core, the entire rasterization loop of every tile executes inside CPU L1 cache with zero DRAM roundtrips.
 

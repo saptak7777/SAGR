@@ -35,7 +35,7 @@ SAGR divides raster and vector workflows into a unified 4-format pipeline:
   .tape  (ASCII Polygons/Curves)──►  trg_encode ─► sagr-bake.elf ─► .stape (64-byte Header + 32-byte Cords)
 ```
 
-* **`.stile` (Sovereign Tile)**: 64-byte L1 cache-aligned binary header (`magic='STIL'`, `tiles_x`, `tiles_y`, reserved pad) followed by contiguous $1{,}024$-byte $16 \times 16$ micro-tiles in premultiplied RGBA8. Enables direct $O(1)$ pointer math (`stile_get_tile_ptr`) and zero-overhead opaque beam flushing (`stile_flush_opaque!`) directly into display framebuffers.
+* **`.stile` (Sovereign Tile)**: 64-byte L1 cache-aligned binary header (`magic='STIL'`, `tiles_x`, `tiles_y`, reserved pad) followed by contiguous $1{,}024$-byte $16 \times 16$ micro-tiles in premultiplied RGBA8. Enables direct $O(1)$ pointer math (`stile_get_tile_ptr`) and zero-overhead opaque beam flushing via `slsp_beam_flush_tile!` directly into display framebuffers.
 * **`.stape` (Sovereign Tape)**: 64-byte L1 cache-aligned binary header (`magic='STAP'`, `cord_count`, reserved pad) followed by packed 32-byte vector cords with pre-flattened Wang dyadic quadratic Bézier curves and backdrop tension carry flags. Supports backward opaque occlusion culling (`stape_reap!`) and direct Loom tile weaving (`stape_weave_tile!`).
 
 ---
@@ -57,14 +57,14 @@ SAGR divides raster and vector workflows into a unified 4-format pipeline:
                            │
                            ▼
   STROKE 2: HEDDLE & OCCLUSION REAPER (sagr/pure/heddle.sinc, bitops.sinc)
-  • Maintains a 128-word dirty tile bitmask (BMI1 ctz / blsr acceleration).
+  • Maintains a 512-word (4K-capable, up to 240 × 136) dirty tile bitmask (BMI1 ctz / blsr acceleration).
   • Front-to-back opaque shutter stamping: occluded windows reaped to NOPs.
   • Constant-color solid interior fast-folding (bypasses Loom rasterization).
                            │
                            ▼
   STROKE 3: JACQUARD SILICON LOOM (sagr/pure/loom.sinc)
   • Stroke A (Warp Pluck): Unsorted cords add signed sub-pixel area trapezoids.
-  • Stroke B (Weft Shuttle): 4-cycle Hillis-Steele prefix sum (+1, +2, +4, +8).
+  • Stroke B (Weft Shuttle): Sequential horizontal prefix-sum accumulator (16 adds, 32 L1 memory ops/row).
   • Stroke C (Winding Resolver): Branchless Non-Zero (|w|) or Even-Odd (& 511).
   • Stroke D (Shading): Sub-pixel alpha blending into 128-word tile scratch.
                            │
@@ -187,25 +187,31 @@ fn main!() [
 
     // 3. Allocate Loom scratch buffers
     warp_scratch = arena_alloc_words!(arena, LOOM_WARP_SCRATCH_WORDS);
-    cov_scratch = arena_alloc_words!(arena, LOOM_COV_SCRATCH_WORDS);
+    cov_scratch = arena_alloc_words!(arena, TILE_PIXELS);
     tile_words = arena_alloc_words!(arena, 128);
     tape = arena_alloc_words!(arena, 1024);
 
     // 4. Record vector geometry into Pegboard Tape (32-byte cords)
-    // ... [Add cords: w0=Opcode/Color, w1=X0/Y0, w2=X1/Y1, w3=RowMask] ...
+    // ... [Add cords: w0=Opcode/Color, w1=X0/Y0, w2=X1/Y1, w3=(ty_lo << 32) | ty_hi] ...
 
     // 5. Weave micro-tiles (16x16) and flush to framebuffer
     loop (ty:68 = 0 .. 68) [
+        y_top = ty << 4;
+        row_cnt = lm_min(TILE_DIM, 1080 - y_top);
+        row_fb = fb_ptr + (y_top * 7680);
         loop (tx:120 = 0 .. 120) [
+            tile_fb = row_fb + (tx << 6);
             lm_weave_tile_backdrop!(tape, total_cords, tx, ty, 0, 0, 0, warp_scratch, cov_scratch);
             lm_shade_tile_rgba!(cov_scratch, 4284803990, 4279505940, tile_words);
-            slsp_beam_flush_tile!(fb_ptr, tx, ty, 7680, tile_words~);
+            slsp_beam_flush_tile!(tile_fb, 7680, row_cnt, tile_words~);
         ]
     ]
 
     sys_exit!(0);
 ]
 ```
+
+> **SLSP Surface Contract:** `width` must be a non-zero multiple of `16` (`16..3840`), `height` must be in `1..2176`, and `stride >= width * 4`. Any host display mode whose physical width is not divisible by `16` must pad `width`/`stride` in its host adapter.
 
 ---
 

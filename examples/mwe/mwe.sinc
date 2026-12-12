@@ -45,7 +45,7 @@ fn mwe_add_cord!(tape, count_ptr, x0, y0, x1, y1, rgba) [
     ty1 = y1 >> 12;
     row_mask = 0;
     if (ty0 < 4) [
-        row_mask = 15;
+        row_mask = 3;
     ]
 
     sh_op = 1 << 56;
@@ -120,7 +120,7 @@ fn main!() [
     fb_ptr = surface.SLSP_WORD_FB_PTR;
 
     warp_scratch = arena_alloc_words!(arena, LOOM_WARP_SCRATCH_WORDS);
-    cov_scratch = arena_alloc_words!(arena, LOOM_COV_SCRATCH_WORDS);
+    cov_scratch = arena_alloc_words!(arena, TILE_PIXELS);
     tile_words = arena_alloc_words!(arena, 128);
     tape = arena_alloc_words!(arena, 256);
     count_ptr = arena_alloc_words!(arena, 2);
@@ -152,10 +152,12 @@ fn main!() [
 
     // 2. Weave and shade all 4x4 micro-tiles
     loop (ty:4 = 0 .. MWE_TILES_Y) [
+        row_fb = fb_ptr + ((ty << 4) * MWE_STRIDE);
         loop (tx:4 = 0 .. MWE_TILES_X) [
+            tile_fb = row_fb + (tx << 6);
             lm_weave_tile_backdrop!(tape, total_cords, tx, ty, 0, 0, 0, warp_scratch, cov_scratch);
             lm_shade_tile_rgba!(cov_scratch, col_emerald, col_navy, tile_words);
-            slsp_beam_flush_tile!(fb_ptr, tx, ty, MWE_STRIDE, tile_words~);
+            slsp_beam_flush_tile!(tile_fb, MWE_STRIDE, TILE_DIM, tile_words~);
         ]
     ]
 

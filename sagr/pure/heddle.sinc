@@ -6,7 +6,7 @@
 const EFFECT_PURE = 1;
 const EFFECT_SHUTTER = 2;
 
-fn hd_stamp_shutter_interior!(mask_ptr, tx_lo, ty_lo, tx_hi, ty_hi) [
+fn hd_stamp_shutter_interior!(mask_ptr, tx_lo, ty_lo, tx_hi, ty_hi, tw_cnt, th_cnt) [
     // Interior tiles are strictly [tx_lo + 1 .. tx_hi - 1], [ty_lo + 1 .. ty_hi - 1]
     int_tx_lo = tx_lo + 1;
     int_tx_hi = tx_hi - 1;
@@ -25,19 +25,19 @@ fn hd_stamp_shutter_interior!(mask_ptr, tx_lo, ty_lo, tx_hi, ty_hi) [
 
     loop (cur_y:SLSP_TILES_Y = int_ty_lo .. y_limit) [
         loop (cur_x:SLSP_TILES_X = int_tx_lo .. x_limit) [
-            bo_stamp_tile!(mask_ptr, cur_x, cur_y);
+            bo_stamp_tile!(mask_ptr, cur_x, cur_y, tw_cnt, th_cnt);
         ]
     ]
     ret 0;
 ]
 
-fn hd_is_occluded(mask_ptr, tx_lo, ty_lo, tx_hi, ty_hi) [
+fn hd_is_occluded(mask_ptr, tx_lo, ty_lo, tx_hi, ty_hi, tw_cnt, th_cnt) [
     y_limit = ty_hi + 1;
     x_limit = tx_hi + 1;
 
     loop (cur_y:SLSP_TILES_Y = ty_lo .. y_limit) [
         loop (cur_x:SLSP_TILES_X = tx_lo .. x_limit) [
-            is_set = bo_test_tile(mask_ptr, cur_x, cur_y);
+            is_set = bo_test_tile(mask_ptr, cur_x, cur_y, tw_cnt, th_cnt);
             if (is_set == 0) [
                 ret 0;
             ]
@@ -46,7 +46,7 @@ fn hd_is_occluded(mask_ptr, tx_lo, ty_lo, tx_hi, ty_hi) [
     ret 1;
 ]
 
-fn hd_reap_shutter!(tape, tape_len, shutter_mask) [
+fn hd_reap_shutter!(tape, tape_len, shutter_mask, tw_cnt, th_cnt) [
     loop (zi:SLSP_DIRTY_WORDS = 0 .. SLSP_DIRTY_WORDS) [
         shutter_mask@[zi] = 0;
     ]
@@ -67,15 +67,14 @@ fn hd_reap_shutter!(tape, tape_len, shutter_mask) [
 
             w3_idx = off + 3;
             w3 = tape@[w3_idx];
-            ty_lo = ctz64(w3);
-            lz = lzcnt64(w3);
-            ty_hi = 63 - lz;
+            ty_lo = w3 >> 32;
+            ty_hi = w3 & 4294967295;
 
             if (effect == EFFECT_SHUTTER) [
-                hd_stamp_shutter_interior!(shutter_mask, tx_lo, ty_lo, tx_hi, ty_hi);
+                hd_stamp_shutter_interior!(shutter_mask, tx_lo, ty_lo, tx_hi, ty_hi, tw_cnt, th_cnt);
             ]
             if (effect != EFFECT_SHUTTER) [
-                is_occ = hd_is_occluded(shutter_mask, tx_lo, ty_lo, tx_hi, ty_hi);
+                is_occ = hd_is_occluded(shutter_mask, tx_lo, ty_lo, tx_hi, ty_hi, tw_cnt, th_cnt);
                 if (is_occ == 1) [
                     w1_idx = off + 1;
                     w2_idx = off + 2;

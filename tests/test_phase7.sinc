@@ -25,7 +25,7 @@ fn check_golden_hashes!(hashes) [
     if (hashes@[5] != 9179411575584190984) [ ret 6; ]
     if (hashes@[6] != 384559739574062237) [ ret 7; ]
     if (hashes@[7] != -4284900774398857947) [ ret 8; ]
-    if (hashes@[8] != -4863058030181509469) [ ret 9; ]
+    if (hashes@[8] != 4863025044832663139) [ ret 9; ]
     if (hashes@[9] != 6693579788332997797) [ ret 10; ]
     if (hashes@[10] != -3921325195339606363) [ ret 11; ]
     if (hashes@[11] != -8216200288567235291) [ ret 12; ]
@@ -158,9 +158,9 @@ fn test_vf_scene12_cursor_blinking!(mask_ptr) [
 
     // Cursor touches exactly 2 dirty tiles! (Minimal update: < 0.05W thermal delta)
     if (dirty_count != 2) [ ret 1; ]
-    t1 = bo_test_tile(mask_ptr, 10, 20);
-    t2 = bo_test_tile(mask_ptr, 10, 21);
-    t3 = bo_test_tile(mask_ptr, 10, 22);
+    t1 = bo_test_tile(mask_ptr, 10, 20, 120, 68);
+    t2 = bo_test_tile(mask_ptr, 10, 21, 120, 68);
+    t3 = bo_test_tile(mask_ptr, 10, 22, 120, 68);
     if (t1 != 1) [ ret 2; ]
     if (t2 != 1) [ ret 3; ]
     if (t3 != 0) [ ret 4; ]
@@ -176,7 +176,7 @@ fn main!() [
     ]
 
     tape = arena_alloc_words!(arena, 1024);
-    mask_ptr = arena_alloc_words!(arena, 128);
+    mask_ptr = arena_alloc_words!(arena, 512);
     tile_words = arena_alloc_words!(arena, 128);
     src_words = arena_alloc_words!(arena, 128);
     hashes1 = arena_alloc_words!(arena, 16);

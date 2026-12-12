@@ -17,21 +17,6 @@ fn fl_compute_depth_k(l_norm) [
     ret k;
 ]
 
-fn fl_make_row_mask(ty_lo, ty_hi) [
-    if (ty_lo > 63) [
-        ret 0;
-    ]
-    if (ty_hi > 63) [
-        ty_hi = 63;
-    ]
-    all_bits = 0 - 1;
-    mask_lo = all_bits << ty_lo;
-    two_hi = 2 << ty_hi;
-    mask_hi = two_hi - 1;
-    res = mask_hi & mask_lo;
-    ret res;
-]
-
 fn fl_eval_pt(p0, delta1, delta2, i, k) [
     if (k == 0) [
         if (i == 0) [
@@ -60,7 +45,6 @@ fn fl_emit_cord_raw!(out_tape, out_idx_ptr, x0, y0, x1, y1, rgba) [
     del_y = dy & my;
     ty_lo = ty1 + del_y;
     ty_hi = ty0 - del_y;
-    row_mask = fl_make_row_mask(ty_lo, ty_hi);
 
     tx0 = x0 >> 12;
     tx1 = x1 >> 12;
@@ -89,7 +73,9 @@ fn fl_emit_cord_raw!(out_tape, out_idx_ptr, x0, y0, x1, y1, rgba) [
     y1_m = y1 & 4294967295;
     w2 = x1_sh | y1_m;
 
-    w3 = row_mask;
+    ty_lo_sh = ty_lo << 32;
+    ty_hi_m = ty_hi & 4294967295;
+    w3 = ty_lo_sh | ty_hi_m;
 
     out_tape@[off] = w0;
     out_tape@[(off + 1)] = w1;

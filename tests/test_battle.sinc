@@ -531,9 +531,10 @@ fn test_slsp_framebuffer_canaries!(arena) [
     surface = slsp_create!(arena, 1920, 1080, 0);
     if (surface == 0) [ ret 1; ]
     fb_ptr = surface.SLSP_WORD_FB_PTR;
+    mask_ptr = surface.SLSP_WORD_MASK_PTR;
 
-    post_canaries = arena_alloc_words!(arena, 128);
-    loop (i:128 = 0 .. 128) [
+    post_canaries = arena_alloc_words!(arena, 1024);
+    loop (i:1024 = 0 .. 1024) [
         post_canaries@[i] = CANARY_MAGIC_POST;
     ]
 
@@ -542,14 +543,23 @@ fn test_slsp_framebuffer_canaries!(arena) [
         tile_words@[w] = -1;
     ]
 
-    slsp_beam_flush_tile!(fb_ptr, 0, 0, 7680, tile_words);
-    slsp_beam_flush_tile!(fb_ptr, 119, 0, 7680, tile_words);
-    slsp_beam_flush_tile!(fb_ptr, 0, 67, 7680, tile_words);
-    slsp_beam_flush_tile!(fb_ptr, 119, 67, 7680, tile_words);
+    d_tl = fb_ptr;
+    d_tr = fb_ptr + (119 << 6);
+    d_bl = fb_ptr + ((67 << 4) * 7680);
+    d_br = d_bl + (119 << 6);
+    slsp_beam_flush_tile!(d_tl, 7680, TILE_DIM, tile_words);
+    slsp_beam_flush_tile!(d_tr, 7680, TILE_DIM, tile_words);
+    slsp_beam_flush_tile!(d_bl, 7680, 8, tile_words);
+    slsp_beam_flush_tile!(d_br, 7680, 8, tile_words);
 
     loop (i:128 = 0 .. 128) [
         if (pre_canaries@[i] != CANARY_MAGIC_PRE) [ ret 2; ]
-        if (post_canaries@[i] != CANARY_MAGIC_POST) [ ret 3; ]
+    ]
+    loop (j:1024 = 0 .. 1024) [
+        if (post_canaries@[j] != CANARY_MAGIC_POST) [ ret 3; ]
+    ]
+    loop (m:512 = 0 .. 512) [
+        if (mask_ptr@[m] != 0) [ ret 4; ]
     ]
     ret 0;
 ]
@@ -557,23 +567,23 @@ fn test_slsp_framebuffer_canaries!(arena) [
 fn test_slsp_dirty_mask_boundaries!(mask_buf) [
     mask_buf@[0] = CANARY_MAGIC_PRE;
     mask_ptr = mask_buf + 8;
-    loop (i:128 = 0 .. 128) [
+    loop (i:512 = 0 .. 512) [
         mask_ptr@[i] = 0;
     ]
-    mask_buf@[129] = CANARY_MAGIC_POST;
+    mask_buf@[513] = CANARY_MAGIC_POST;
 
     // Stamp out-of-bounds tiles (must be rejected)
-    bo_stamp_tile!(mask_ptr, -1, 0);
-    bo_stamp_tile!(mask_ptr, 0, -1);
-    bo_stamp_tile!(mask_ptr, 120, 0);
-    bo_stamp_tile!(mask_ptr, 0, 68);
-    bo_stamp_tile!(mask_ptr, 1000, 1000);
+    bo_stamp_tile!(mask_ptr, -1, 0, 120, 68);
+    bo_stamp_tile!(mask_ptr, 0, -1, 120, 68);
+    bo_stamp_tile!(mask_ptr, 120, 0, 120, 68);
+    bo_stamp_tile!(mask_ptr, 0, 68, 120, 68);
+    bo_stamp_tile!(mask_ptr, 1000, 1000, 120, 68);
 
     // Stamp absolute highest valid tile: (119, 67)
-    bo_stamp_tile!(mask_ptr, 119, 67);
+    bo_stamp_tile!(mask_ptr, 119, 67, 120, 68);
 
     // Verify tile (119, 67) is set:
-    is_set = bo_test_tile(mask_ptr, 119, 67);
+    is_set = bo_test_tile(mask_ptr, 119, 67, 120, 68);
     if (is_set != 1) [ ret 1; ]
 
     w127 = mask_ptr@[127];
@@ -581,7 +591,7 @@ fn test_slsp_dirty_mask_boundaries!(mask_buf) [
     if (is_bit_31 != 1) [ ret 1; ]
 
     if (mask_buf@[0] != CANARY_MAGIC_PRE) [ ret 2; ]
-    if (mask_buf@[129] != CANARY_MAGIC_POST) [ ret 3; ]
+    if (mask_buf@[513] != CANARY_MAGIC_POST) [ ret 3; ]
     ret 0;
 ]
 
@@ -601,7 +611,8 @@ fn test_reap_100_overlapping_windows!(tape, shutter_mask) [
         ]
         tx_span = (tx_lo << 8) | tx_hi;
         w0 = (1 << 56) | (eff << 48) | (tx_span << 32) | 4294967295;
-        row_mask = fl_make_row_mask(ty_lo, ty_hi);
+        row_mask_hi = ty_lo << 32;
+        row_mask = row_mask_hi | ty_hi;
         off1 = off + 1;
         off2 = off + 2;
         off3 = off + 3;
@@ -611,7 +622,7 @@ fn test_reap_100_overlapping_windows!(tape, shutter_mask) [
         tape@[off3] = row_mask;
     ]
 
-    reaped = hd_reap_shutter!(tape, tape_len, shutter_mask);
+    reaped = hd_reap_shutter!(tape, tape_len, shutter_mask, 120, 68);
     if (reaped != 99) [ ret 1; ]
 
     w0_bg = tape@[0] >> 56;
@@ -665,6 +676,220 @@ fn test_fuzz_prng_pipeline!(tape, scratch, cov) [
     ret 0;
 ]
 
+// ------------------------------------------------------------------------------
+// SECTION 8: 4K BOUNDS, w3 INTERVALS, WEFT PARITY & PRNG FUZZING
+// ------------------------------------------------------------------------------
+
+fn test_edge_4k_mask_and_reaper!(tape, mask_buf) [
+    mask_buf@[0] = CANARY_MAGIC_PRE;
+    mask_ptr = mask_buf + 8;
+    loop (i:512 = 0 .. 512) [
+        mask_ptr@[i] = 0;
+    ]
+    mask_buf@[513] = CANARY_MAGIC_POST;
+
+    // 4K grid: 240 x 136 tiles. OOB must not stamp.
+    bo_stamp_tile!(mask_ptr, -1, 135, 240, 136);
+    bo_stamp_tile!(mask_ptr, 240, 0, 240, 136);
+    bo_stamp_tile!(mask_ptr, 0, 136, 240, 136);
+    bo_stamp_tile!(mask_ptr, 1000, 1000, 240, 136);
+
+    // Stamp absolute highest 4K tile: (239, 135) -> idx 32639 (word 509, bit 63)
+    bo_stamp_tile!(mask_ptr, 239, 135, 240, 136);
+    if (bo_test_tile(mask_ptr, 239, 135, 240, 136) != 1) [ ret 1; ]
+    w509 = mask_ptr@[509];
+    if (((w509 >> 63) & 1) != 1) [ ret 2; ]
+    if (mask_buf@[0] != CANARY_MAGIC_PRE) [ ret 3; ]
+    if (mask_buf@[513] != CANARY_MAGIC_POST) [ ret 4; ]
+
+    // Reap high 4K row intervals (ty = 70..128) behind shutter (ty = 65..134)
+    tape@[0] = (1 << 56) | (1 << 48) | (10 << 40) | (200 << 32) | 4278190335;
+    tape@[1] = 0;
+    tape@[2] = 0;
+    tape@[3] = (70 << 32) | 128;
+
+    // Outside-shutter survivor at row ty = 135
+    tape@[4] = (1 << 56) | (1 << 48) | (10 << 40) | (200 << 32) | 4278255360;
+    tape@[5] = 0;
+    tape@[6] = 0;
+    tape@[7] = (135 << 32) | 135;
+
+    // Foreground shutter spanning tx=0..239, ty=65..134 (interior 1..238, 66..133)
+    sh_w0 = (1 << 56) | (2 << 48) | (0 << 40) | (239 << 32) | 4294967295;
+    tape@[8] = sh_w0;
+    tape@[9] = 0;
+    tape@[10] = 0;
+    tape@[11] = (65 << 32) | 134;
+
+    reaped = hd_reap_shutter!(tape, 3, mask_ptr, 240, 136);
+    if (reaped != 1) [ ret 5; ]
+    if (tape@[0] != 0) [ ret 6; ]
+    if (tape@[4] == 0) [ ret 7; ]
+    if (mask_buf@[0] != CANARY_MAGIC_PRE) [ ret 8; ]
+    if (mask_buf@[513] != CANARY_MAGIC_POST) [ ret 9; ]
+    ret 0;
+]
+
+fn test_edge_lm_weft_row_and_w3_oob!(tape, scratch, cov) [
+    loop (z:272 = 0 .. 272) [
+        scratch@[z] = 0;
+    ]
+    // Verify sequential lm_weft_row! across mixed signed deltas
+    scratch@[32] = 17;
+    scratch@[33] = -9;
+    scratch@[35] = 42;
+    scratch@[38] = -13;
+    scratch@[40] = 256;
+    scratch@[47] = -293;
+    lm_weft_row!(scratch, 2);
+    if (scratch@[32] != 17) [ ret 1; ]
+    if (scratch@[33] != 8) [ ret 2; ]
+    if (scratch@[35] != 50) [ ret 3; ]
+    if (scratch@[38] != 37) [ ret 4; ]
+    if (scratch@[40] != 293) [ ret 5; ]
+    if (scratch@[47] != 0) [ ret 6; ]
+
+    // Verify w3 [ty_lo, ty_hi] hit and miss boundaries in lm_weave_tile_backdrop!
+    tape@[0] = (1 << 56) | (0 << 40) | (0 << 32) | 4294967295;
+    tape@[1] = (0 << 32) | 122880;
+    tape@[2] = (0 << 32) | 135168;
+    tape@[3] = (30 << 32) | 32;
+
+    // Inverted x-span (tx_lo > tx_hi) and op=0 must be ignored
+    tape@[4] = (1 << 56) | (5 << 40) | (2 << 32) | 4294967295;
+    tape@[5] = (0 << 32) | 122880;
+    tape@[6] = (0 << 32) | 135168;
+    tape@[7] = (30 << 32) | 32;
+
+    tape@[8] = 0;
+    tape@[9] = (0 << 32) | 122880;
+    tape@[10] = (0 << 32) | 135168;
+    tape@[11] = (30 << 32) | 32;
+
+    wv_above = lm_weave_tile_backdrop!(tape, 3, 0, 29, 0, 0, 0, scratch, cov);
+    if ((wv_above & 4294967295) != 0) [ ret 7; ]
+    wv_hit = lm_weave_tile_backdrop!(tape, 3, 0, 30, 0, 0, 0, scratch, cov);
+    if ((wv_hit & 4294967295) == 0) [ ret 8; ]
+    wv_below = lm_weave_tile_backdrop!(tape, 3, 0, 33, 0, 0, 0, scratch, cov);
+    if ((wv_below & 4294967295) != 0) [ ret 9; ]
+    wv_inv = lm_weave_tile_backdrop!(tape, 3, 3, 30, 0, 0, 0, scratch, cov);
+    if ((wv_inv & 4294967295) != 0) [ ret 10; ]
+    ret 0;
+]
+
+fn test_fuzz_4k_shutter_reaper!(tape, mask_buf) [
+    mask_buf@[0] = CANARY_MAGIC_PRE;
+    mask_ptr = mask_buf + 8;
+    mask_buf@[513] = CANARY_MAGIC_POST;
+
+    seed = 551199337;
+    a = 6364136223846793005;
+    c = 1442695040888963407;
+
+    loop (i:299 = 0 .. 299) [
+        seed = (seed * a) + c;
+        tx0 = ((seed >> 32) & 255) - 8;
+        seed = (seed * a) + c;
+        dx = (seed >> 32) & 63;
+        tx1 = tx0 + dx;
+        if (tx1 > 250) [ tx1 = 250; ]
+        seed = (seed * a) + c;
+        ty0 = (seed >> 32) & 127;
+        seed = (seed * a) + c;
+        dy = (seed >> 32) & 31;
+        ty1 = ty0 + dy;
+        if (ty1 > 135) [ ty1 = 135; ]
+
+        tx0_c = tx0;
+        if (tx0_c < 0) [ tx0_c = 0; ]
+        tx1_c = tx1;
+        if (tx1_c < tx0_c) [ tx1_c = tx0_c; ]
+
+        off = i * 4;
+        tape@[off] = (1 << 56) | (1 << 48) | ((tx0_c & 255) << 40) | ((tx1_c & 255) << 32) | 4278190335;
+        tape@[(off + 1)] = 0;
+        tape@[(off + 2)] = 0;
+        tape@[(off + 3)] = (ty0 << 32) | ty1;
+
+        // Snapshot original tile bounds in tape@[1200 + i] before reaper zeroes reaped cords
+        tape@[(1200 + i)] = (tx0_c << 48) | (tx1_c << 32) | (ty0 << 16) | ty1;
+    ]
+    // Topmost fullscreen 4K shutter: interior [1..239, 1..134]
+    off_s = 299 * 4;
+    tape@[off_s] = (1 << 56) | (2 << 48) | (0 << 40) | (240 << 32) | 4294967295;
+    tape@[(off_s + 1)] = 0;
+    tape@[(off_s + 2)] = 0;
+    tape@[(off_s + 3)] = (0 << 32) | 135;
+
+    reaped = hd_reap_shutter!(tape, 300, mask_ptr, 240, 136);
+    if (mask_buf@[0] != CANARY_MAGIC_PRE) [ ret 1; ]
+    if (mask_buf@[513] != CANARY_MAGIC_POST) [ ret 2; ]
+    if ((tape@[off_s] >> 56) != 1) [ ret 3; ]
+
+    loop (chk:299 = 0 .. 299) [
+        coff = chk * 4;
+        cw0 = tape@[coff];
+        meta = tape@[(1200 + chk)];
+        cx0 = (meta >> 48) & 65535;
+        cx1 = (meta >> 32) & 65535;
+        cy0 = (meta >> 16) & 65535;
+        cy1 = meta & 65535;
+        inside = (cx0 > 0) & (cx1 < 240) & (cy0 > 0) & (cy1 < 135);
+        if ((inside == 1) & (cw0 != 0)) [ ret 4; ]
+        if ((inside == 0) & (cw0 == 0)) [ ret 5; ]
+    ]
+    if (reaped < 1) [ ret 6; ]
+    ret 0;
+]
+
+fn test_fuzz_multitile_weft_conservation!(tape, scratch, cov, bd_buf) [
+    seed = 77331199;
+    a = 6364136223846793005;
+    c = 1442695040888963407;
+
+    idx_ptr = tape + 16000;
+    idx_ptr@[0] = 0;
+
+    // Emit 250 random closed rectangles in rows ty = 65..67 (Q24.8 y = 266240..278528), x in [256..14654] (tiles 0..3)
+    loop (q:250 = 0 .. 250) [
+        seed = (seed * a) + c;
+        x0 = 256 + ((seed >> 32) & 12287);
+        seed = (seed * a) + c;
+        w = 64 + ((seed >> 32) & 2047);
+        seed = (seed * a) + c;
+        y0 = 266240 + ((seed >> 32) & 8191);
+        seed = (seed * a) + c;
+        h = 64 + ((seed >> 32) & 4095);
+        x1 = x0 + w;
+        y1 = y0 + h;
+        fl_emit_cord_raw!(tape, idx_ptr, x0, y0, x0, y1, 4294967295);
+        fl_emit_cord_raw!(tape, idx_ptr, x1, y1, x1, y0, 4294967295);
+        if (idx_ptr@[0] > 398) [
+            cnt_now = idx_ptr@[0];
+            lm_weave_tile_row!(tape, cnt_now, 66, 5, 0, scratch, cov, bd_buf);
+            // Tile 4 (x = 16384..20480) sits cleanly right of all rectangles -> Green's theorem net cov == 0
+            loop (p2:256 = 0 .. 256) [
+                if (cov@[p2] != 0) [ ret 1; ]
+            ]
+            // Check interior tile 1 coverage bounds [0..256]
+            lm_weave_tile_row!(tape, cnt_now, 66, 2, 0, scratch, cov, bd_buf);
+            loop (p:256 = 0 .. 256) [
+                cv = cov@[p];
+                if ((cv < 0) | (cv > 256)) [ ret 2; ]
+            ]
+            idx_ptr@[0] = 0;
+        ]
+    ]
+    cnt_rem = idx_ptr@[0];
+    if (cnt_rem > 0) [
+        lm_weave_tile_row!(tape, cnt_rem, 66, 5, 0, scratch, cov, bd_buf);
+        loop (p3:256 = 0 .. 256) [
+            if (cov@[p3] != 0) [ ret 3; ]
+        ]
+    ]
+    ret 0;
+]
+
 fn test_fuzz_500_overlapping_shapes!(tape, scratch, cov) [
     seed = 987654321;
     a = 6364136223846793005;
@@ -709,6 +934,220 @@ fn test_fuzz_500_overlapping_shapes!(tape, scratch, cov) [
 ]
 
 // ------------------------------------------------------------------------------
+// SECTION 8: 4K BOUNDS, w3 INTERVALS, WEFT PARITY & PRNG FUZZING
+// ------------------------------------------------------------------------------
+
+fn test_edge_4k_mask_and_reaper!(tape, mask_buf) [
+    mask_buf@[0] = CANARY_MAGIC_PRE;
+    mask_ptr = mask_buf + 8;
+    loop (i:512 = 0 .. 512) [
+        mask_ptr@[i] = 0;
+    ]
+    mask_buf@[513] = CANARY_MAGIC_POST;
+
+    // 4K grid: 240 x 136 tiles. OOB must not stamp.
+    bo_stamp_tile!(mask_ptr, -1, 135, 240, 136);
+    bo_stamp_tile!(mask_ptr, 240, 0, 240, 136);
+    bo_stamp_tile!(mask_ptr, 0, 136, 240, 136);
+    bo_stamp_tile!(mask_ptr, 1000, 1000, 240, 136);
+
+    // Stamp absolute highest 4K tile: (239, 135) -> idx 32639 (word 509, bit 63)
+    bo_stamp_tile!(mask_ptr, 239, 135, 240, 136);
+    if (bo_test_tile(mask_ptr, 239, 135, 240, 136) != 1) [ ret 1; ]
+    w509 = mask_ptr@[509];
+    if (((w509 >> 63) & 1) != 1) [ ret 2; ]
+    if (mask_buf@[0] != CANARY_MAGIC_PRE) [ ret 3; ]
+    if (mask_buf@[513] != CANARY_MAGIC_POST) [ ret 4; ]
+
+    // Reap high 4K row intervals (ty = 70..128) behind shutter (ty = 65..134)
+    tape@[0] = (1 << 56) | (1 << 48) | (10 << 40) | (200 << 32) | 4278190335;
+    tape@[1] = 0;
+    tape@[2] = 0;
+    tape@[3] = (70 << 32) | 128;
+
+    // Outside-shutter survivor at row ty = 135
+    tape@[4] = (1 << 56) | (1 << 48) | (10 << 40) | (200 << 32) | 4278255360;
+    tape@[5] = 0;
+    tape@[6] = 0;
+    tape@[7] = (135 << 32) | 135;
+
+    // Foreground shutter spanning tx=0..239, ty=65..134 (interior 1..238, 66..133)
+    sh_w0 = (1 << 56) | (2 << 48) | (0 << 40) | (239 << 32) | 4294967295;
+    tape@[8] = sh_w0;
+    tape@[9] = 0;
+    tape@[10] = 0;
+    tape@[11] = (65 << 32) | 134;
+
+    reaped = hd_reap_shutter!(tape, 3, mask_ptr, 240, 136);
+    if (reaped != 1) [ ret 5; ]
+    if (tape@[0] != 0) [ ret 6; ]
+    if (tape@[4] == 0) [ ret 7; ]
+    if (mask_buf@[0] != CANARY_MAGIC_PRE) [ ret 8; ]
+    if (mask_buf@[513] != CANARY_MAGIC_POST) [ ret 9; ]
+    ret 0;
+]
+
+fn test_edge_lm_weft_row_and_w3_oob!(tape, scratch, cov) [
+    loop (z:272 = 0 .. 272) [
+        scratch@[z] = 0;
+    ]
+    // Verify sequential lm_weft_row! across mixed signed deltas
+    scratch@[32] = 17;
+    scratch@[33] = -9;
+    scratch@[35] = 42;
+    scratch@[38] = -13;
+    scratch@[40] = 256;
+    scratch@[47] = -293;
+    lm_weft_row!(scratch, 2);
+    if (scratch@[32] != 17) [ ret 1; ]
+    if (scratch@[33] != 8) [ ret 2; ]
+    if (scratch@[35] != 50) [ ret 3; ]
+    if (scratch@[38] != 37) [ ret 4; ]
+    if (scratch@[40] != 293) [ ret 5; ]
+    if (scratch@[47] != 0) [ ret 6; ]
+
+    // Verify w3 [ty_lo, ty_hi] hit and miss boundaries in lm_weave_tile_backdrop!
+    tape@[0] = (1 << 56) | (0 << 40) | (0 << 32) | 4294967295;
+    tape@[1] = (0 << 32) | 122880;
+    tape@[2] = (0 << 32) | 135168;
+    tape@[3] = (30 << 32) | 32;
+
+    // Inverted x-span (tx_lo > tx_hi) and op=0 must be ignored
+    tape@[4] = (1 << 56) | (5 << 40) | (2 << 32) | 4294967295;
+    tape@[5] = (0 << 32) | 122880;
+    tape@[6] = (0 << 32) | 135168;
+    tape@[7] = (30 << 32) | 32;
+
+    tape@[8] = 0;
+    tape@[9] = (0 << 32) | 122880;
+    tape@[10] = (0 << 32) | 135168;
+    tape@[11] = (30 << 32) | 32;
+
+    wv_above = lm_weave_tile_backdrop!(tape, 3, 0, 29, 0, 0, 0, scratch, cov);
+    if ((wv_above & 4294967295) != 0) [ ret 7; ]
+    wv_hit = lm_weave_tile_backdrop!(tape, 3, 0, 30, 0, 0, 0, scratch, cov);
+    if ((wv_hit & 4294967295) == 0) [ ret 8; ]
+    wv_below = lm_weave_tile_backdrop!(tape, 3, 0, 33, 0, 0, 0, scratch, cov);
+    if ((wv_below & 4294967295) != 0) [ ret 9; ]
+    wv_inv = lm_weave_tile_backdrop!(tape, 3, 3, 30, 0, 0, 0, scratch, cov);
+    if ((wv_inv & 4294967295) != 0) [ ret 10; ]
+    ret 0;
+]
+
+fn test_fuzz_4k_shutter_reaper!(tape, mask_buf) [
+    mask_buf@[0] = CANARY_MAGIC_PRE;
+    mask_ptr = mask_buf + 8;
+    mask_buf@[513] = CANARY_MAGIC_POST;
+
+    seed = 551199337;
+    a = 6364136223846793005;
+    c = 1442695040888963407;
+
+    loop (i:299 = 0 .. 299) [
+        seed = (seed * a) + c;
+        tx0 = ((seed >> 32) & 255) - 8;
+        seed = (seed * a) + c;
+        dx = (seed >> 32) & 63;
+        tx1 = tx0 + dx;
+        if (tx1 > 250) [ tx1 = 250; ]
+        seed = (seed * a) + c;
+        ty0 = (seed >> 32) & 127;
+        seed = (seed * a) + c;
+        dy = (seed >> 32) & 31;
+        ty1 = ty0 + dy;
+        if (ty1 > 135) [ ty1 = 135; ]
+
+        tx0_c = tx0;
+        if (tx0_c < 0) [ tx0_c = 0; ]
+        tx1_c = tx1;
+        if (tx1_c < tx0_c) [ tx1_c = tx0_c; ]
+
+        off = i * 4;
+        tape@[off] = (1 << 56) | (1 << 48) | ((tx0_c & 255) << 40) | ((tx1_c & 255) << 32) | 4278190335;
+        tape@[(off + 1)] = 0;
+        tape@[(off + 2)] = 0;
+        tape@[(off + 3)] = (ty0 << 32) | ty1;
+
+        // Snapshot original tile bounds in tape@[1200 + i] before reaper zeroes reaped cords
+        tape@[(1200 + i)] = (tx0_c << 48) | (tx1_c << 32) | (ty0 << 16) | ty1;
+    ]
+    // Topmost fullscreen 4K shutter: interior [1..239, 1..134]
+    off_s = 299 * 4;
+    tape@[off_s] = (1 << 56) | (2 << 48) | (0 << 40) | (240 << 32) | 4294967295;
+    tape@[(off_s + 1)] = 0;
+    tape@[(off_s + 2)] = 0;
+    tape@[(off_s + 3)] = (0 << 32) | 135;
+
+    reaped = hd_reap_shutter!(tape, 300, mask_ptr, 240, 136);
+    if (mask_buf@[0] != CANARY_MAGIC_PRE) [ ret 1; ]
+    if (mask_buf@[513] != CANARY_MAGIC_POST) [ ret 2; ]
+    if ((tape@[off_s] >> 56) != 1) [ ret 3; ]
+
+    loop (chk:299 = 0 .. 299) [
+        coff = chk * 4;
+        cw0 = tape@[coff];
+        meta = tape@[(1200 + chk)];
+        cx0 = (meta >> 48) & 65535;
+        cx1 = (meta >> 32) & 65535;
+        cy0 = (meta >> 16) & 65535;
+        cy1 = meta & 65535;
+        inside = (cx0 > 0) & (cx1 < 240) & (cy0 > 0) & (cy1 < 135);
+        if ((inside == 1) & (cw0 != 0)) [ ret 4; ]
+        if ((inside == 0) & (cw0 == 0)) [ ret 5; ]
+    ]
+    if (reaped < 1) [ ret 6; ]
+    ret 0;
+]
+
+fn test_fuzz_multitile_weft_conservation!(tape, scratch, cov, bd_buf) [
+    seed = 77331199;
+    a = 6364136223846793005;
+    c = 1442695040888963407;
+
+    idx_ptr = tape + 16000;
+    idx_ptr@[0] = 0;
+
+    // Emit 250 random closed rectangles in rows ty = 65..67 (Q24.8 y = 266240..278528), x in [256..14654] (tiles 0..3)
+    loop (q:250 = 0 .. 250) [
+        seed = (seed * a) + c;
+        x0 = 256 + ((seed >> 32) & 12287);
+        seed = (seed * a) + c;
+        w = 64 + ((seed >> 32) & 2047);
+        seed = (seed * a) + c;
+        y0 = 266240 + ((seed >> 32) & 8191);
+        seed = (seed * a) + c;
+        h = 64 + ((seed >> 32) & 4095);
+        x1 = x0 + w;
+        y1 = y0 + h;
+        fl_emit_cord_raw!(tape, idx_ptr, x0, y0, x0, y1, 4294967295);
+        fl_emit_cord_raw!(tape, idx_ptr, x1, y1, x1, y0, 4294967295);
+        if (idx_ptr@[0] > 398) [
+            cnt_now = idx_ptr@[0];
+            lm_weave_tile_row!(tape, cnt_now, 66, 5, 0, scratch, cov, bd_buf);
+            // Tile 4 (x = 16384..20480) sits cleanly right of all rectangles -> Green's theorem net cov == 0
+            loop (p2:256 = 0 .. 256) [
+                if (cov@[p2] != 0) [ ret 1; ]
+            ]
+            // Check interior tile 1 coverage bounds [0..256]
+            lm_weave_tile_row!(tape, cnt_now, 66, 2, 0, scratch, cov, bd_buf);
+            loop (p:256 = 0 .. 256) [
+                cv = cov@[p];
+                if ((cv < 0) | (cv > 256)) [ ret 2; ]
+            ]
+            idx_ptr@[0] = 0;
+        ]
+    ]
+    cnt_rem = idx_ptr@[0];
+    if (cnt_rem > 0) [
+        lm_weave_tile_row!(tape, cnt_rem, 66, 5, 0, scratch, cov, bd_buf);
+        loop (p3:256 = 0 .. 256) [
+            if (cov@[p3] != 0) [ ret 3; ]
+        ]
+    ]
+    ret 0;
+]
+
+// ------------------------------------------------------------------------------
 // MAIN BATTLE TEST RUNNER
 // ------------------------------------------------------------------------------
 
@@ -726,7 +1165,7 @@ fn main!() [
     scratch2 = arena_alloc_words!(arena, 272);
     scratch3 = arena_alloc_words!(arena, 272);
     text_buf = arena_alloc_words!(arena, 32);
-    mask_buf = arena_alloc_words!(arena, 132);
+    mask_buf = arena_alloc_words!(arena, 514);
 
     // Section 1: Geometric Stress
     r1 = test_geo_zero_length!(scratch);
@@ -812,6 +1251,19 @@ fn main!() [
 
     r26 = test_fuzz_500_overlapping_shapes!(tape, scratch, cov);
     if (r26 != 0) [ sys_exit!(126); ]
+
+    // Section 8: 4K, w3, Weft Parity & 4K Fuzzing
+    r27 = test_edge_4k_mask_and_reaper!(tape, mask_buf);
+    if (r27 != 0) [ sys_exit!(127); ]
+
+    r28 = test_edge_lm_weft_row_and_w3_oob!(tape, scratch, cov);
+    if (r28 != 0) [ sys_exit!(128); ]
+
+    r29 = test_fuzz_4k_shutter_reaper!(tape, mask_buf);
+    if (r29 != 0) [ sys_exit!(129); ]
+
+    r30 = test_fuzz_multitile_weft_conservation!(tape, scratch, cov, bd_buf);
+    if (r30 != 0) [ sys_exit!(130); ]
 
     sys_exit!(0);
 ]

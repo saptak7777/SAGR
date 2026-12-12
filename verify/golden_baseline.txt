@@ -12,7 +12,7 @@
 5:9179411575584190984:Scene 6: Exact Canvas Boundary Clipper (Cohen-Sutherland)
 6:384559739574062237:Scene 7: Multi-Tile Backdrop Tension Carry (Horizontal span)
 7:-4284900774398857947:Scene 8: Solid Interior Folder Bypass (Constant fill broadcast)
-8:-4863058030181509469:Scene 9: Backward Opaque Shutter Reaper (50-window occlusion)
+8:4863025044832663139:Scene 9: Backward Opaque Shutter Reaper (50-window occlusion)
 9:6693579788332997797:Scene 10: 64-Lane SIMD Source-Over Alpha Compositor
 10:-3921325195339606363:Scene 11: MSDF Typography Glyph Shading (Median reconstruction)
 11:-8216200288567235291:Scene 12: Blinking Cursor Minimal Dirty-Tile Update
